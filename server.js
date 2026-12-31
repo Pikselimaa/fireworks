@@ -113,7 +113,7 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8', '.ogg': 'audio/ogg', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json',
 };
-const PUBLIC = new Set(['/index.html']);
+const PUBLIC = new Set(['/index.html', '/godzilla.png']);
 const PUBLIC_DIRS = ['/sounds/'];
 
 function sendJson(res, status, body, extra) {
