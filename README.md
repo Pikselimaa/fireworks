@@ -11,13 +11,14 @@ fully offline.**
 
 ```sh
 cd fireworks
-python3 -m http.server 8000
-# then open http://localhost:8000/ in a browser
+node server.js            # PORT=8000 node server.js for a non-root port
+# then open http://localhost/ in a browser
 ```
 
-(Any static web server works. Opening `index.html` via `file://` also works
-in most browsers, but a local server is recommended so the audio files load
-reliably.)
+`server.js` is a zero-dependency Node server: it serves the static files and
+the visitor message API (`GET/POST /api/messages`). Messages are stored in
+`$DATA_DIR/messages.json` (default `./data`). Any static web server still
+works for the show itself; the boards then fall back to ads only.
 
 ## Controls
 
@@ -27,6 +28,7 @@ reliably.)
 | `M`          | Toggle sound on/off                     |
 | `F`          | Fullscreen                              |
 | `+` / `-`    | Raise / lower baseline intensity        |
+| `T` / `Enter`, long-press, ✎ | Write a message to the city LED signs |
 
 Sound starts after the first user gesture (browser autoplay policy).
 
@@ -84,6 +86,7 @@ whoosh (high-pass/low-pass + slight upward pitch shift).
 ```
 fireworks/
   index.html      # the whole demo (markup + CSS + JS, self-contained)
+  server.js       # static files + visitor message API (no dependencies)
   sounds/         # 9 local .ogg sound effects (public domain / CC0)
   README.md
 ```
@@ -91,11 +94,22 @@ fireworks/
 Verified with a headless Chromium screenshot and `node --check` —
 zero console errors.
 
+## Visitor messages
+
+Messages appear on the two rooftop billboards (on narrow screens they are
+interleaved on the main countdown board). Server-side rules: max 60 chars,
+LED font characters only, no links, a Finnish/English blocklist, 1 message
+per IP per minute, 30/min globally, queue capped at 200.
+
+Behind a reverse proxy the client IP is the last `X-Forwarded-For` hop. If
+another proxy (e.g. Cloudflare) sits in front, set `IP_HEADER` (e.g.
+`cf-connecting-ip`) so rate limits are per visitor, not per proxy.
+
 ## Docker deployment
 
 ```sh
 docker build -t fireworks .
-docker run -d -p 8080:80 --restart unless-stopped --name fireworks fireworks
+docker run -d -p 8080:80 -v fireworks-data:/data --restart unless-stopped --name fireworks fireworks
 ```
 
-Pikselimaa production pattern: CI builds `ghcr.io/pikselimaa/fireworks:latest` (staging), manual tag promotes to `:stable`, T430 Watchtower pulls.
+CI pushes `ghcr.io/pikselimaa/fireworks:latest` on every push to `main`.

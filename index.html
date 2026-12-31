@@ -25,11 +25,49 @@
   #hint{position:fixed;left:12px;bottom:10px;color:#8a93c0;font:12px/1.4 monospace;
         opacity:.55;pointer-events:none;user-select:none;}
   #hint b{color:#ffb066;}
+  canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation;}
+  #pen{position:fixed;right:14px;bottom:14px;width:46px;height:46px;border-radius:50%;
+       border:2px solid #ff5a1f;background:#0a0300cc;color:#ffb066;font:22px/1 monospace;
+       box-shadow:0 0 12px #ff3c0088;display:none;cursor:pointer;}
+  @media (pointer:coarse){ #pen{display:block;} }
+  #compose{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+           background:rgba(5,6,15,.72);z-index:10;}
+  #compose[hidden]{display:none;}
+  #compose .panel{width:min(92vw,420px);padding:16px;background:#0b0d1c;border:2px solid #ff5a1f;
+           border-radius:6px;box-shadow:0 0 24px #ff3c0066;color:#ffb066;font:13px/1.4 monospace;}
+  #compose .title{letter-spacing:2px;margin-bottom:10px;color:#ff8a4d;}
+  #preview{display:block;width:100%;height:56px;background:#0a0300;border:4px solid #05060f;
+           box-sizing:border-box;margin-bottom:10px;}
+  #msg{width:100%;box-sizing:border-box;padding:8px;background:#0a0300;color:#ffd24d;
+       border:1px solid #ff5a1f88;font:16px monospace;text-transform:uppercase;outline:none;}
+  #compose .row{display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;}
+  #status{flex:1;text-align:right;min-height:1.4em;}
+  #status.err{color:#ff6b6b;} #status.ok{color:#00e436;}
+  #compose .row > span:last-child{white-space:nowrap;}
+  #hint .touch{display:none;}
+  @media (pointer:coarse){ #hint .desk{display:none;} #hint .touch{display:inline;} #hint{right:70px;} }
+  #compose button{background:#1b1f3a;color:#ffb066;border:1px solid #ff5a1f88;padding:8px 14px;
+       font:13px monospace;border-radius:3px;cursor:pointer;}
+  #compose button#send{background:#ff5a1f;color:#0a0300;border-color:#ff5a1f;}
+  #compose button:disabled{opacity:.5;}
 </style>
+<link rel="icon" href="data:,">
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hint">click = launch &nbsp;·&nbsp; <b>M</b> = sound on/off &nbsp;·&nbsp; <b>F</b> = fullscreen &nbsp;·&nbsp; <b>+/-</b> = intensity</div>
+<div id="hint"><span class="touch">tap = launch &nbsp;·&nbsp; long-press or <b>&#9998;</b> = write to the city signs</span><span class="desk">click = launch &nbsp;·&nbsp; <b>M</b> = sound on/off &nbsp;·&nbsp; <b>F</b> = fullscreen &nbsp;·&nbsp; <b>+/-</b> = intensity &nbsp;·&nbsp; <b>T</b> / long-press = write to the city signs</span></div>
+<button id="pen" title="Write to the city signs" aria-label="Write to the city signs">&#9998;</button>
+<div id="compose" hidden>
+  <div class="panel">
+    <div class="title">WRITE TO THE CITY SIGNS</div>
+    <canvas id="preview"></canvas>
+    <input id="msg" maxlength="60" autocomplete="off" autocapitalize="characters"
+           enterkeyhint="send" placeholder="HYVÄÄ UUTTA VUOTTA!">
+    <div class="row"><span id="count">0/60</span><span id="status"></span></div>
+    <div class="row"><span style="opacity:.6">Shown on the LED boards for everyone.</span>
+      <span><button id="cancel">Cancel</button> <button id="send">Send</button></span></div>
+  </div>
+</div>
 <script>
 "use strict";
 /* ============================================================================
@@ -127,7 +165,7 @@ const ADS = [
   'AURAJOKI RANTARAVINTOLA * TERASSI AUKI',
   'FÖLI * JOUKKOLIIKENNE KULKEE',
   'KUPITAAN KUNTOSALI * LIKU UUTENA VUOTENA',
-  'PIKSELIMAA',
+  'PIKSELIMAA.FI * HYVAA UUTTA VUOTTA',
 ];
 const NAMES = ['Aino','Ville','Sofia','Mikko','Emma','Juho','Sara','Eetu','Helmi','Onni',
   'Aada','Elias','Venla','Oskari','Iida','Niilo','Siiri','Leevi','Eevi','Toivo',
@@ -138,33 +176,53 @@ function loveConfession() {
   return a.toUpperCase() + ' LOVES ' + b.toUpperCase() + ' <3';
 }
 
-// LED state machine
-let ledText = '', ledScroll = 0, ledLastChange = 0, ledMode = '';
-function updateLED(now) {
+// LED boards: the main countdown board + rooftop message billboards. Each
+// board keeps its own text/scroll state; message boards show visitors'
+// messages from the server queue, falling back to ads and confessions.
+let boards = [];
+let neonSigns = [];
+function newBoard(kind, rect, color) {
+  return Object.assign({ kind, color, text: '', mode: '', scroll: 0, passDone: true,
+    lastChange: 0 }, rect);
+}
+function countdownText(t) {
+  const remain = Math.max(0, msToHelsinkiMidnight(t) / 1000 | 0);
+  const hh = String((remain / 3600 | 0)).padStart(2, '0');
+  const mm = String(((remain % 3600) / 60 | 0)).padStart(2, '0');
+  const ss = String((remain % 60)).padStart(2, '0');
+  return hh + ':' + mm + ':' + ss;
+}
+function nextBoardText() {
+  if (msgQueue.length) return msgQueue.shift();
   const t = helsinkiNow();
-  let mode, text;
-  if (isNewYearsEve(t)) {
-    mode = 'countdown';
-    const remain = Math.max(0, msToHelsinkiMidnight(t) / 1000 | 0);
-    const hh = String((remain / 3600 | 0)).padStart(2, '0');
-    const mm = String(((remain % 3600) / 60 | 0)).padStart(2, '0');
-    const ss = String((remain % 60)).padStart(2, '0');
-    text = hh + ':' + mm + ':' + ss;
-  } else if (isNewYearsDay(t)) {
-    mode = 'happy';
-    text = 'HAPPY NEW YEAR ' + t.year;
-  } else {
-    mode = 'ads';
-    if (now - ledLastChange > 6000 || ledMode !== 'ads') {
-      ledLastChange = now;
-      ledText = chance(0.45) ? loveConfession() : pick(ADS);
-      ledScroll = 0;
+  if (isNewYearsDay(t) && chance(0.35)) return 'HAPPY NEW YEAR ' + t.year;
+  if (msgRecent.length && chance(0.5)) return pick(msgRecent);
+  return chance(0.45) ? loveConfession() : pick(ADS);
+}
+function setBoard(b, mode, text, now) {
+  b.mode = mode; b.text = text; b.scroll = 0; b.passDone = false; b.lastChange = now;
+}
+function updateBoard(b, now) {
+  const t = helsinkiNow();
+  if (b.kind === 'main') {
+    if (b.mode === 'msg' && !b.passDone) return;          // finish the message
+    // No room for billboards (narrow screen): interleave messages here.
+    const alone = !boards.some(x => x.kind === 'msg');
+    const turn = b.mode === 'countdown' ? now - b.lastChange > 15000 : b.passDone;
+    if (alone && msgQueue.length && b.mode !== 'msg' && turn) {
+      return setBoard(b, 'msg', msgQueue.shift(), now);
     }
-    text = ledText;
+    if (isNewYearsEve(t)) {
+      if (b.mode !== 'countdown') setBoard(b, 'countdown', '', now);
+      b.text = countdownText(t);
+      return;
+    }
+    if (isNewYearsDay(t)) {
+      if (b.mode !== 'happy' || b.passDone) setBoard(b, 'happy', 'HAPPY NEW YEAR ' + t.year, now);
+      return;
+    }
   }
-  if (mode !== ledMode) { ledScroll = 0; ledLastChange = now; }
-  ledMode = mode;
-  return { mode, text };
+  if (b.mode !== 'scroll' || b.passDone) setBoard(b, 'scroll', nextBoardText(), now);
 }
 
 /* ================================================================ AUDIO === */
@@ -698,6 +756,8 @@ function buildCity() {
   const lTop = hy - lh;
   ledBuilding = { x: lx, y: lTop, w: lw, h: lh,
     board: { x: lx + 10, y: lTop + 14, w: lw - 20, h: 46 } };
+  const oldBoards = boards;
+  boards = [newBoard('main', ledBuilding.board, '#ff5a1f')];
   mc.fillStyle = '#161a34';
   mc.fillRect(lx, lTop, lw, lh);
   mc.fillStyle = '#1e2450';
@@ -712,6 +772,73 @@ function buildCity() {
   // board frame
   mc.fillStyle = '#05060f';
   mc.fillRect(lx + 6, lTop + 10, lw - 12, 54);
+
+  // --- PIKSELIMAA.FI rooftop signage, placed in free spots between landmarks
+  const occupied = [[cx - 12, cx + cw + 12], [lx - 12, lx + lw + 12]];
+  const isFree = (a, b2) => a >= 6 && b2 <= W - 6 &&
+    occupied.every(([o1, o2]) => b2 < o1 || a > o2);
+  const roofAt = (a, b2) => {
+    const tops = buildings.filter(q => q.x < b2 && q.x + q.w > a).map(q => q.top);
+    return tops.length ? Math.min(...tops) : hy - 100;
+  };
+  function place(w, fracs) {
+    const xs = fracs.map(f => W * f - w / 2);
+    for (let a = 6; a < W - w; a += 12) xs.push(a);   // fallback: any free gap
+    for (const a of xs) {
+      if (isFree(a, a + w)) { occupied.push([a - 14, a + w + 14]); return { x: a, w, roof: roofAt(a, a + w) }; }
+    }
+    return null;
+  }
+  // two message billboards on legs (amber + red LEDs)
+  const bbW = Math.min(150, W * 0.3), bbH = 40;
+  [[[0.44, 0.88, 0.06], '#ffb000'], [[0.88, 0.44, 0.96], '#ff5a1f']].forEach(([fracs, color]) => {
+    const spot = place(bbW + 8, fracs);
+    if (!spot) return;
+    const bx = spot.x + 4, by = spot.roof - 14 - bbH;
+    mc.fillStyle = '#0c0f22';
+    mc.fillRect(bx + bbW * 0.2, by + bbH, 3, spot.roof - by - bbH);
+    mc.fillRect(bx + bbW * 0.8 - 3, by + bbH, 3, spot.roof - by - bbH);
+    mc.fillRect(bx - 2, by + bbH + 6, bbW + 4, 2);              // catwalk
+    mc.fillStyle = '#05060f';
+    mc.fillRect(bx - 4, by - 4, bbW + 8, bbH + 8);
+    boards.push(newBoard('msg', { x: bx, y: by, w: bbW, h: bbH }, color));
+  });
+  // keep message boards' scroll state across resizes
+  boards.forEach((b, i) => { const o = oldBoards[i];
+    if (o && o.kind === b.kind) Object.assign(b, { text: o.text, mode: o.mode,
+      scroll: o.scroll, passDone: o.passDone, lastChange: o.lastChange }); });
+
+  // neon signs: one on the LED building's roof, one wherever it fits
+  neonSigns = [];
+  const NEON_TEXT = 'PIKSELIMAA.FI';
+  function addNeon(x, y, maxW, maxSize, color, offColor) {
+    mc.font = NEON_FONT.replace('SIZE', 20);
+    const size = Math.max(9, Math.min(maxSize, 20 * maxW / mc.measureText(NEON_TEXT).width));
+    mc.font = NEON_FONT.replace('SIZE', size);
+    const w = mc.measureText(NEON_TEXT).width;
+    const chars = [...NEON_TEXT].map((ch, k) => ({ ch, dx: mc.measureText(NEON_TEXT.slice(0, k)).width }));
+    neonSigns.push({ x, y, w, size, color, offColor, chars,
+      broken: randInt(0, NEON_TEXT.length - 1), flickUntil: 0 });
+    return w;
+  }
+  {
+    const w = addNeon(lx, lTop - 9, lw, 18, '#ff2bd6', '#3a1433');
+    const s0 = neonSigns[0]; s0.x = lx + (lw - w) / 2;
+    mc.fillStyle = '#0c0f22';                                   // mounting rail
+    mc.fillRect(s0.x, lTop - 6, w, 2);
+    mc.fillRect(s0.x + 6, lTop - 6, 2, 6); mc.fillRect(s0.x + w - 8, lTop - 6, 2, 6);
+  }
+  {
+    mc.font = NEON_FONT.replace('SIZE', 22);
+    const nw = Math.min(mc.measureText(NEON_TEXT).width, W * 0.4);
+    const spot = place(nw, [0.74, 0.54, 0.1, 0.96]);
+    if (spot) {
+      addNeon(spot.x, spot.roof - 12, nw, 22, '#22e6ff', '#10303a');
+      mc.fillStyle = '#0c0f22';
+      mc.fillRect(spot.x, spot.roof - 9, nw, 2);
+      mc.fillRect(spot.x + 8, spot.roof - 9, 2, 9); mc.fillRect(spot.x + nw - 10, spot.roof - 9, 2, 9);
+    }
+  }
 
   cityLayers.push({ canvas: mid, depth: 0.4 });
 
@@ -762,8 +889,15 @@ const FONT = {
   '-':[0x08,0x08,0x08,0x08,0x08],'*':[0x14,0x08,0x3E,0x08,0x14],
   '<':[0x08,0x14,0x22,0x41,0x00],'3':[0x21,0x41,0x45,0x4B,0x31],
   ' ':[0x00,0x00,0x00,0x00,0x00],
-  'Ö':[0x7D,0x12,0x11,0x12,0x7D],'Ä':[0x7D,0x12,0x11,0x12,0x7D],
-  'Å':[0x7E,0x11,0x11,0x11,0x7E],
+  'Ä':[0x78,0x15,0x14,0x15,0x78],'Ö':[0x38,0x45,0x44,0x45,0x38],
+  'Å':[0x78,0x16,0x15,0x16,0x78],
+  ',':[0x00,0x40,0x30,0x00,0x00],'!':[0x00,0x00,0x5F,0x00,0x00],
+  '?':[0x02,0x01,0x51,0x09,0x06],"'":[0x00,0x00,0x03,0x00,0x00],
+  '+':[0x08,0x08,0x3E,0x08,0x08],'#':[0x14,0x7F,0x14,0x7F,0x14],
+  '&':[0x36,0x49,0x55,0x22,0x50],'@':[0x32,0x49,0x79,0x41,0x3E],
+  '(':[0x00,0x1C,0x22,0x41,0x00],')':[0x00,0x41,0x22,0x1C,0x00],
+  '/':[0x20,0x10,0x08,0x04,0x02],'=':[0x14,0x14,0x14,0x14,0x14],
+  '>':[0x00,0x41,0x22,0x14,0x08],
 };
 // '<3' rendered as a heart glyph: we special-case the two-char sequence.
 const HEART_GLYPH = [0x0C,0x1E,0x3C,0x1E,0x0C]; // small heart-ish diamond
@@ -799,55 +933,78 @@ function drawMatrix(c, text, x, y, dot, color, glow) {
   }
 }
 
-function drawLED(now) {
-  if (!ledBuilding) return;
-  const b = ledBuilding.board;
-  const { mode, text } = updateLED(now);
+function drawBoard(b, now) {
+  updateBoard(b, now);
+  const text = b.text;
 
-  // dark board background with subtle scanlines
+  // dark board background
   ctx.fillStyle = '#0a0300';
   ctx.fillRect(b.x, b.y, b.w, b.h);
 
-  // LED colour: retro red/orange — but PIKSELIMAA is a C64-green neon sign
-  const isPikselimaa = text === 'PIKSELIMAA';
-  const ledColor = isPikselimaa ? '#00e436' : '#ff5a1f';
+  // PIKSELIMAA ads glow C64 green on any board
+  const isPikselimaa = text.startsWith('PIKSELIMAA');
+  const ledColor = isPikselimaa ? '#00e436' : b.color;
   ctx.save();
-  ctx.shadowColor = isPikselimaa ? '#00ff44' : '#ff3c00';
+  ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
+  ctx.shadowColor = ledColor;
   ctx.shadowBlur = isPikselimaa ? 10 : 6;
-  if (isPikselimaa) {
-    // subtle neon flicker: slow breathing + occasional small dip
-    ctx.globalAlpha = 0.85 + 0.15 * Math.sin(now * 0.01);
-    if (chance(0.03)) ctx.globalAlpha = 0.6;
-  }
 
-  const dot = Math.min((b.w - 16) / textWidth(text, 1),
-    mode === 'countdown' ? (b.h - 16) / 7 : b.h / 11);
-
-  if (mode === 'countdown') {
-    // centred static HH:MM:SS
+  if (b.mode === 'countdown') {
+    // centred static HH:MM:SS, sized to fit the board
+    const dot = Math.min((b.w - 16) / textWidth(text, 1), (b.h - 16) / 7);
     const w = textWidth(text, dot);
-    drawMatrix(ctx, text, b.x + (b.w - w)/2, b.y + (b.h - 7*dot)/2, dot, ledColor);
+    drawMatrix(ctx, text, b.x + (b.w - w)/2, b.y + (b.h - 7*dot)/2 + 3, dot, ledColor);
     // small "TO NEW YEAR" label above
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#ff8a4d';
     ctx.font = '7px monospace'; ctx.textAlign = 'center';
     ctx.fillText('TO NEW YEAR', b.x + b.w/2, b.y + 8);
   } else {
-    // scrolling text (happy new year / ads / confessions)
+    // scrolling text: one full pass right-to-left, then the next text
+    const dot = b.h / 11;
     const w = textWidth(text, dot);
-    ledScroll += 0.6;
-    const span = b.w + w + 32;
-    const offset = (ledScroll % span);
-    const sx = b.x + b.w - 8 - offset;
-    drawMatrix(ctx, text, sx, b.y + (b.h - 7*dot)/2, dot, ledColor);
+    b.scroll += 0.6;
+    if (b.scroll > b.w + w + 8) b.passDone = true;
+    drawMatrix(ctx, text, b.x + b.w - b.scroll, b.y + (b.h - 7*dot)/2, dot, ledColor);
   }
   ctx.restore();
 
-  // faint vignette so unlit dots read as a matrix
+  // faint grid so unlit dots read as a matrix
   ctx.fillStyle = 'rgba(255,90,31,0.05)';
-  for (let gx = b.x; gx < b.x + b.w; gx += dot*1.5)
-    for (let gy = b.y; gy < b.y + b.h; gy += dot*1.5)
+  for (let gx = b.x; gx < b.x + b.w; gx += 3)
+    for (let gy = b.y; gy < b.y + b.h; gy += 3)
       ctx.fillRect(gx, gy, 1, 1);
+}
+
+// Neon tube signs: glowing letters with an occasional flicker and one
+// "broken" letter that buzzes, like a real old sign.
+const NEON_FONT = '700 SIZEpx "Trebuchet MS", "Arial Rounded MT Bold", sans-serif';
+function drawNeon(now) {
+  for (const s of neonSigns) {
+    if (now > s.flickUntil && chance(0.003)) s.flickUntil = now + rand(60, 260);
+    const allOff = now < s.flickUntil;
+    ctx.save();
+    ctx.font = NEON_FONT.replace('SIZE', s.size);
+    ctx.textBaseline = 'alphabetic';
+    s.chars.forEach((c, i) => {
+      const buzzOff = i === s.broken && Math.sin(now * 0.05) + Math.sin(now * 0.013) > 1.2;
+      if (allOff || buzzOff) {
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = s.offColor;
+        ctx.fillText(c.ch, s.x + c.dx, s.y);
+        return;
+      }
+      ctx.shadowColor = s.color;
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = s.color;
+      ctx.fillText(c.ch, s.x + c.dx, s.y);
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';   // hot tube core
+      ctx.strokeText(c.ch, s.x + c.dx, s.y);
+    });
+    ctx.restore();
+  }
 }
 
 /* ============================================================== DIRECTOR == */
@@ -1043,8 +1200,10 @@ function render(now) {
   ctx.drawImage(trailCanvas, 0, 0, W, H);
   ctx.globalCompositeOperation = 'source-over';
 
-  // LED board on top (it is a physical sign, glows steadily)
-  drawLED(now);
+  // LED boards + neon on top (physical signs, glow steadily)
+  boards.forEach(b => drawBoard(b, now));
+  drawNeon(now);
+  if (composeOpen) drawPreview(now);
 
   // midnight flash overlay: subtle full-screen glow at the turn
   const t = helsinkiNow();
@@ -1077,6 +1236,12 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('keydown', e => {
+  if (composeOpen) { if (e.key === 'Escape') closeCompose(); return; }
+  if (e.key === 't' || e.key === 'T' || e.key === 'Enter') {
+    e.preventDefault();   // don't type the 't' into the freshly focused input
+    openCompose();
+    return;
+  }
   if (e.key === 'm' || e.key === 'M') { soundEnabled = !soundEnabled; }
   if (e.key === 'f' || e.key === 'F') {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
@@ -1099,12 +1264,144 @@ canvas.addEventListener('pointerdown', e => {
 // Also unlock on any key (some browsers require gesture)
 window.addEventListener('keydown', unlockAudio, { once: true });
 
+// Long-press anywhere (mobile) opens the message input; a tap still launches.
+let pressTimer = 0, pressX = 0, pressY = 0;
+canvas.addEventListener('pointerdown', e => {
+  clearTimeout(pressTimer);
+  pressX = e.clientX; pressY = e.clientY;
+  pressTimer = setTimeout(openCompose, 600);
+});
+canvas.addEventListener('pointermove', e => {
+  if (Math.hypot(e.clientX - pressX, e.clientY - pressY) > 12) clearTimeout(pressTimer);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev =>
+  canvas.addEventListener(ev, () => clearTimeout(pressTimer)));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ============================================================ MESSAGES === */
+// Visitors' New Year messages: polled from the server, shown on the boards.
+const API = 'api/messages';
+const MSG_ALLOWED = /[A-Z0-9ÅÄÖ .,:!?*<>'+\-#&@()/=]/;
+const msgQueue = [];        // not yet shown on this screen, oldest first
+let msgRecent = [];         // re-shown when the queue is empty
+const msgSeen = new Set();
+let msgSince = 0, msgOnline = false;
+
+function addMessages(list, initial) {
+  const fresh = list.filter(m => !msgSeen.has(m.id));
+  fresh.forEach(m => { msgSeen.add(m.id); msgSince = Math.max(msgSince, m.id); });
+  msgRecent = msgRecent.concat(fresh.map(m => m.text)).slice(-60);
+  // on first load only the latest few go straight to the boards
+  msgQueue.push(...(initial ? fresh.slice(-8) : fresh).map(m => m.text));
+  if (msgQueue.length > 40) msgQueue.splice(0, msgQueue.length - 40);
+}
+async function pollMessages() {
+  if (!document.hidden) {
+    try {
+      const r = await fetch(API + '?since=' + msgSince, { cache: 'no-store' });
+      if (r.ok) {
+        addMessages((await r.json()).messages || [], !msgOnline);
+        msgOnline = true;
+      }
+    } catch (e) { /* static hosting / offline: boards show ads only */ }
+  }
+  setTimeout(pollMessages, 8000);
+}
+
+const composeEl = document.getElementById('compose');
+const msgInput = document.getElementById('msg');
+const msgCount = document.getElementById('count');
+const msgStatus = document.getElementById('status');
+const sendBtn = document.getElementById('send');
+const previewCanvas = document.getElementById('preview');
+const pctx = previewCanvas.getContext('2d');
+let composeOpen = false, previewScroll = 0;
+
+function cleanMessage(v) {
+  return [...v.normalize('NFC').toUpperCase()].filter(ch => MSG_ALLOWED.test(ch))
+    .join('').replace(/\s+/g, ' ').slice(0, 60);
+}
+function setStatus(text, cls) { msgStatus.textContent = text; msgStatus.className = cls || ''; }
+function openCompose() {
+  if (composeOpen) return;
+  clearTimeout(pressTimer);
+  composeOpen = true;
+  composeEl.hidden = false;
+  sendBtn.disabled = false;
+  setStatus('');
+  msgCount.textContent = msgInput.value.length + '/60';
+  msgInput.focus();
+}
+function closeCompose() {
+  composeOpen = false;
+  composeEl.hidden = true;
+  msgInput.blur();
+}
+async function sendMessage() {
+  const text = cleanMessage(msgInput.value).trim();
+  if (!text) return setStatus('Write something first.', 'err');
+  sendBtn.disabled = true;
+  setStatus('Sending…');
+  try {
+    const r = await fetch(API, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.message) {
+      msgSeen.add(j.message.id);
+      msgRecent.push(j.message.text);
+      msgQueue.unshift(j.message.text);   // your message goes up next
+      msgInput.value = '';
+      setStatus('Sent! Watch the signs.', 'ok');
+      setTimeout(closeCompose, 1400);
+      return;
+    }
+    setStatus(j.error || 'Could not send, try again.', 'err');
+  } catch (e) {
+    setStatus('The signs are offline right now.', 'err');
+  }
+  sendBtn.disabled = false;
+}
+function drawPreview(now) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = previewCanvas.clientWidth, ch = previewCanvas.clientHeight;
+  if (previewCanvas.width !== Math.round(cw * dpr)) {
+    previewCanvas.width = Math.round(cw * dpr); previewCanvas.height = Math.round(ch * dpr);
+  }
+  pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  pctx.fillStyle = '#0a0300';
+  pctx.fillRect(0, 0, cw, ch);
+  const text = cleanMessage(msgInput.value) || 'HYVÄÄ UUTTA VUOTTA!';
+  const dot = ch / 10, w = textWidth(text, dot);
+  previewScroll = (previewScroll + 1) % (cw + w + 16);
+  pctx.save();
+  pctx.shadowColor = '#ffb000'; pctx.shadowBlur = 6;
+  pctx.globalAlpha = msgInput.value ? 1 : 0.4;
+  drawMatrix(pctx, text, cw - previewScroll, (ch - 7 * dot) / 2, dot, '#ffb000');
+  pctx.restore();
+}
+msgInput.addEventListener('input', () => {
+  // drop characters the LED font can't show (emoji etc.); case is
+  // uppercased on send, CSS shows it uppercase while typing
+  const kept = [...msgInput.value].filter(ch => MSG_ALLOWED.test(ch.toUpperCase())).join('');
+  if (kept !== msgInput.value) msgInput.value = kept;
+  msgCount.textContent = msgInput.value.length + '/60';
+  setStatus('');
+});
+msgInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); sendMessage(); }
+});
+sendBtn.addEventListener('click', sendMessage);
+document.getElementById('cancel').addEventListener('click', closeCompose);
+composeEl.addEventListener('pointerdown', e => { if (e.target === composeEl) closeCompose(); });
+document.getElementById('pen').addEventListener('click', openCompose);
+
 /* ----------------------------------------------------------------- boot --- */
 initAudio();
 resize();
 trailCanvas.width = W; trailCanvas.height = H;
 window.addEventListener('resize', () => { trailCanvas.width = W; trailCanvas.height = H; });
 requestAnimationFrame(frame);
+pollMessages();
 </script>
 </body>
 </html>
