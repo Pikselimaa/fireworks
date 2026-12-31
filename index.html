@@ -1236,27 +1236,37 @@ const GODZILLA_HELLO = 7.5;
 const GODZILLA_GOODBYE = 15;
 const GODZILLA_EXIT = 22;
 const GODZILLA_MIDNIGHT_LEAD = 8;
-const GODZILLA_PERIOD = 60;
-let godzillaTime = 0;
+const GODZILLA_NEW_YEAR_PERIOD = 60;
+let godzillaAge = Infinity;
+let godzillaDelay = 0;
+let godzillaNewYearsDay;
 
 function godzillaVisitAge(t, dt) {
+  const newYearsDay = isNewYearsDay(t);
+  if (newYearsDay !== godzillaNewYearsDay) {
+    godzillaNewYearsDay = newYearsDay;
+    godzillaDelay = newYearsDay ? 0 : rand(180, 480);
+  }
+
   const seconds = t.hour * 3600 + t.minute * 60 + t.second + (t.ms % 1000) / 1000;
   let midnightAge = Infinity;
   if (isNewYearsEve(t)) midnightAge = seconds - 86400 + GODZILLA_MIDNIGHT_LEAD;
-  if (isNewYearsDay(t)) midnightAge = seconds + GODZILLA_MIDNIGHT_LEAD;
+  if (newYearsDay) midnightAge = seconds + GODZILLA_MIDNIGHT_LEAD;
 
-  if (midnightAge >= 0 && midnightAge < GODZILLA_PERIOD) {
-    godzillaTime = 0;
+  if (midnightAge >= 0 && midnightAge < GODZILLA_NEW_YEAR_PERIOD) {
+    godzillaAge = Infinity;
+    godzillaDelay = 0;
     return midnightAge;
   }
 
-  const next = (godzillaTime + dt) % GODZILLA_PERIOD;
-  if (midnightAge < 0 && midnightAge >= -GODZILLA_EXIT && (godzillaTime === 0 || next < godzillaTime)) {
-    godzillaTime = 0;
-    return GODZILLA_EXIT;
+  godzillaAge += dt;
+  godzillaDelay -= dt;
+  const beforeMidnightVisit = midnightAge >= -GODZILLA_EXIT && midnightAge < 0;
+  if (godzillaDelay <= 0 && !beforeMidnightVisit) {
+    godzillaAge = 0;
+    godzillaDelay = newYearsDay ? GODZILLA_NEW_YEAR_PERIOD : rand(180, 480);
   }
-  godzillaTime = next;
-  return godzillaTime;
+  return godzillaAge;
 }
 
 function godzillaPose(age) {
