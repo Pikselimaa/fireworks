@@ -198,6 +198,7 @@ function unlockAudio() {
   audioPool.forEach(a => {
     a.src = 'sounds/bang1.ogg';
     a.volume = 0;
+    a.dataset.kind = 'unlock'; // silent; free for real sounds to take over
     const p = a.play();
     if (p && p.catch) p.catch(() => {});
   });
@@ -208,12 +209,30 @@ function unlockAudio() {
     a.load();
   });
 }
+// Per-kind voice limits so frequent sounds (crossette crackles) can't fill
+// the whole pool and starve the explosions.
+const VOICE_LIMIT = { bang: 12, boom: 3, crackle: 3, whistle: 4, whoosh: 4 };
+const MIN_GAP_MS = { crackle: 120 };
+const lastPlayed = {};
+const isBusy = x => !(x.paused || x.ended) && x.dataset.kind !== 'unlock';
 function playSound(kind, volume, rate) {
   if (!soundEnabled || !audioUnlocked || audioLoadFailed) return;
   const files = SOUND_FILES[kind];
   if (!files) return;
-  const a = audioPool.find(x => x.paused || x.ended);
+  const now = performance.now();
+  if (MIN_GAP_MS[kind] && now - (lastPlayed[kind] || 0) < MIN_GAP_MS[kind]) return;
+  const busyOfKind = audioPool.filter(x => isBusy(x) && x.dataset.kind === kind).length;
+  if (busyOfKind >= (VOICE_LIMIT[kind] || 4)) return;
+  let a = audioPool.find(x => !isBusy(x));
+  // Explosions are the main event: steal a voice from a lesser sound.
+  if (!a && kind === 'bang') {
+    a = audioPool.find(x => x.dataset.kind === 'crackle') ||
+        audioPool.find(x => x.dataset.kind !== 'bang');
+    if (a) a.pause();
+  }
   if (!a) return; // pool exhausted -> drop (voice limiting)
+  lastPlayed[kind] = now;
+  a.dataset.kind = kind;
   a.src = pick(files);
   a.volume = Math.max(0, Math.min(1, volume));
   a.playbackRate = rate || 1;
