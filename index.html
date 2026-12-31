@@ -25,7 +25,19 @@
   #hint{position:fixed;left:12px;bottom:10px;color:#8a93c0;font:12px/1.4 monospace;
         opacity:.55;pointer-events:none;user-select:none;}
   #hint b{color:#ffb066;}
-  canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation;}
+  canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:none;}
+  #snd{position:fixed;right:70px;bottom:14px;width:46px;height:46px;border-radius:50%;
+       border:2px solid #5a6aa8;background:#0a0d20cc;font:20px/1 sans-serif;display:none;cursor:pointer;}
+  @media (pointer:coarse){ #snd{display:block;} }
+  #hud-count{position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:4px 10px;
+       background:#0a0300dd;border:1px solid #ff5a1f88;border-radius:4px;color:#ff5a1f;
+       font:13px monospace;letter-spacing:1px;text-shadow:0 0 6px #ff3c00;pointer-events:none;white-space:nowrap;}
+  #hud-count[hidden]{display:none;}
+  #swipe-hint{position:fixed;top:44%;left:50%;transform:translateX(-50%);color:#c9d2ff;
+       font:14px monospace;opacity:0;pointer-events:none;transition:opacity .8s;white-space:nowrap;
+       text-shadow:0 0 8px #000;}
+  @media (max-width:899px){ #swipe-hint{opacity:.8;} }
+  #swipe-hint.gone{opacity:0 !important;}
   #pen{position:fixed;right:14px;bottom:14px;width:46px;height:46px;border-radius:50%;
        border:2px solid #ff5a1f;background:#0a0300cc;color:#ffb066;font:22px/1 monospace;
        box-shadow:0 0 12px #ff3c0088;display:none;cursor:pointer;}
@@ -45,7 +57,7 @@
   #status.err{color:#ff6b6b;} #status.ok{color:#00e436;}
   #compose .row > span:last-child{white-space:nowrap;}
   #hint .touch{display:none;}
-  @media (pointer:coarse){ #hint .desk{display:none;} #hint .touch{display:inline;} #hint{right:70px;} }
+  @media (pointer:coarse){ #hint .desk{display:none;} #hint .touch{display:inline;} #hint{right:126px;} }
   #compose button{background:#1b1f3a;color:#ffb066;border:1px solid #ff5a1f88;padding:8px 14px;
        font:13px monospace;border-radius:3px;cursor:pointer;}
   #compose button#send{background:#ff5a1f;color:#0a0300;border-color:#ff5a1f;}
@@ -55,7 +67,10 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hint"><span class="touch">tap = launch &nbsp;·&nbsp; long-press or <b>&#9998;</b> = write to the city signs</span><span class="desk">click = launch &nbsp;·&nbsp; <b>M</b> = sound on/off &nbsp;·&nbsp; <b>F</b> = fullscreen &nbsp;·&nbsp; <b>+/-</b> = intensity &nbsp;·&nbsp; <b>T</b> / long-press = write to the city signs</span></div>
+<div id="hint"><span class="touch">tap = launch &nbsp;·&nbsp; drag = look around &nbsp;·&nbsp; long-press or <b>&#9998;</b> = write to the city signs</span><span class="desk">click = launch &nbsp;·&nbsp; <b>M</b> = sound on/off &nbsp;·&nbsp; <b>F</b> = fullscreen &nbsp;·&nbsp; <b>+/-</b> = intensity &nbsp;·&nbsp; <b>T</b> / long-press = write to the city signs</span></div>
+<div id="hud-count" hidden></div>
+<div id="swipe-hint">&#9664; swipe to explore the town &#9654;</div>
+<button id="snd" title="Sound on/off" aria-label="Sound on/off"></button>
 <button id="pen" title="Write to the city signs" aria-label="Write to the city signs">&#9998;</button>
 <div id="compose" hidden>
   <div class="panel">
@@ -78,13 +93,23 @@ const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d', { alpha: false });
 
 let W = 0, H = 0, DPR = 1;
+// Narrow screens (phones) get a town wider than the viewport and a camera
+// that pans across it; WW is the scene ("world") width, camX its scroll.
+const PAN_BREAKPOINT = 900, PAN_SCENE_WIDTH = 1000;
+let WW = 0, camX = 0, camTarget = 0, camVel = 0;
+const pannable = () => WW > W;
+function clampCam(x) { return Math.max(0, Math.min(WW - W, x)); }
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
+  WW = W < PAN_BREAKPOINT ? PAN_SCENE_WIDTH : W;
   canvas.width = Math.floor(W * DPR);
   canvas.height = Math.floor(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   buildCity();
+  // start on the LED countdown building
+  camX = camTarget = clampCam(ledBuilding.x + ledBuilding.w / 2 - W / 2);
+  camVel = 0;
 }
 window.addEventListener('resize', resize);
 
@@ -207,7 +232,7 @@ function updateBoard(b, now) {
   if (b.kind === 'main') {
     if (b.mode === 'msg' && !b.passDone) return;          // finish the message
     // No room for billboards (narrow screen): interleave messages here.
-    const alone = !boards.some(x => x.kind === 'msg');
+    const alone = pannable() || !boards.some(x => x.kind === 'msg');
     const turn = b.mode === 'countdown' ? now - b.lastChange > 15000 : b.passDone;
     if (alone && msgQueue.length && b.mode !== 'msg' && turn) {
       return setBoard(b, 'msg', msgQueue.shift(), now);
@@ -681,27 +706,27 @@ function buildCity() {
 
   // --- far layer: distant hills + faint towers (darkest, slowest parallax) ---
   const far = document.createElement('canvas');
-  far.width = W; far.height = H;
+  far.width = WW; far.height = H;
   const fc = far.getContext('2d');
   const hy = H * HORIZON;
   fc.fillStyle = '#0b0e22';
   fc.beginPath(); fc.moveTo(0, hy);
   let x = 0;
-  while (x < W) {
+  while (x < WW) {
     const bw = rand(40, 110), bh = rand(30, 110);
     fc.lineTo(x, hy - bh); fc.lineTo(x + bw, hy - bh);
     x += bw;
   }
-  fc.lineTo(W, hy); fc.lineTo(W, H); fc.lineTo(0, H); fc.closePath(); fc.fill();
+  fc.lineTo(WW, hy); fc.lineTo(WW, H); fc.lineTo(0, H); fc.closePath(); fc.fill();
   cityLayers.push({ canvas: far, depth: 0.15 });
 
   // --- mid layer: regular apartment blocks w/ windows + cathedral + LED ---
   const mid = document.createElement('canvas');
-  mid.width = W; mid.height = H;
+  mid.width = WW; mid.height = H;
   const mc = mid.getContext('2d');
   const buildings = [];
   x = -20;
-  while (x < W + 40) {
+  while (x < WW + 40) {
     const bw = rand(60, 130);
     const bh = rand(90, 210);
     buildings.push({ x, w: bw, h: bh, top: hy - bh });
@@ -740,7 +765,7 @@ function buildCity() {
 
   // --- Turku Cathedral: recognizable tower + clock + cross, nave & buttresses
   const cw = 150, ch = 250;
-  const cx = Math.min(W*0.20, W - cw - 40);
+  const cx = Math.min(WW*0.20, WW - cw - 40);
   const cBase = hy + 4;
   const cTop = cBase - ch;
   mc.fillStyle = '#181c38';
@@ -825,7 +850,7 @@ function buildCity() {
 
   // --- New Year LED building (mid-size, big red/orange dot-matrix board) ---
   const lw = 120, lh = 150;
-  const lx = Math.min(W*0.62, W - lw - 30);
+  const lx = Math.min(WW*0.62, WW - lw - 30);
   const lTop = hy - lh;
   ledBuilding = { x: lx, y: lTop, w: lw, h: lh,
     board: { x: lx + 10, y: lTop + 14, w: lw - 20, h: 46 } };
@@ -848,22 +873,22 @@ function buildCity() {
 
   // --- PIKSELIMAA.FI rooftop signage, placed in free spots between landmarks
   const occupied = [[cx - 12, cx + cw + 12], [lx - 12, lx + lw + 12]];
-  const isFree = (a, b2) => a >= 6 && b2 <= W - 6 &&
+  const isFree = (a, b2) => a >= 6 && b2 <= WW - 6 &&
     occupied.every(([o1, o2]) => b2 < o1 || a > o2);
   const roofAt = (a, b2) => {
     const tops = buildings.filter(q => q.x < b2 && q.x + q.w > a).map(q => q.top);
     return tops.length ? Math.min(...tops) : hy - 100;
   };
   function place(w, fracs) {
-    const xs = fracs.map(f => W * f - w / 2);
-    for (let a = 6; a < W - w; a += 12) xs.push(a);   // fallback: any free gap
+    const xs = fracs.map(f => WW * f - w / 2);
+    for (let a = 6; a < WW - w; a += 12) xs.push(a);   // fallback: any free gap
     for (const a of xs) {
       if (isFree(a, a + w)) { occupied.push([a - 14, a + w + 14]); return { x: a, w, roof: roofAt(a, a + w) }; }
     }
     return null;
   }
   // two message billboards on legs (amber + red LEDs)
-  const bbW = Math.min(150, W * 0.3), bbH = 40;
+  const bbW = Math.min(150, WW * 0.3), bbH = 40;
   [[[0.44, 0.88, 0.06], '#ffb000'], [[0.88, 0.44, 0.96], '#ff5a1f']].forEach(([fracs, color]) => {
     const spot = place(bbW + 8, fracs);
     if (!spot) return;
@@ -903,7 +928,7 @@ function buildCity() {
   }
   {
     mc.font = NEON_FONT.replace('SIZE', 22);
-    const nw = Math.min(mc.measureText(NEON_TEXT).width, W * 0.4);
+    const nw = Math.min(mc.measureText(NEON_TEXT).width, WW * 0.4);
     const spot = place(nw, [0.74, 0.54, 0.1, 0.96]);
     if (spot) {
       addNeon(spot.x, spot.roof - 12, nw, 22, '#22e6ff', '#10303a');
@@ -917,7 +942,7 @@ function buildCity() {
 
   // --- near layer: dark foreground rooftops (fastest parallax) ---
   const near = document.createElement('canvas');
-  near.width = W; near.height = H;
+  near.width = WW; near.height = H;
   const nc = near.getContext('2d');
   const ny = H * 0.86;
   const nearDepth = 0.7;
@@ -930,10 +955,10 @@ function buildCity() {
   apartmentTransition = null;
   const driftMargin = Math.ceil(6 * nearDepth);
   let nx = -30;
-  while (nx < W + 30) {
+  while (nx < WW + 30) {
     const bw = rand(80, 200), bh = rand(40, 90);
     nc.fillRect(nx, ny - bh, bw, H);
-    const left = Math.max(5, nx), right = Math.min(W - 5, nx + bw);
+    const left = Math.max(5, nx), right = Math.min(WW - 5, nx + bw);
     if (right - left >= 68) ninjaRoofs.push({ left, right, y: ny - bh, depth: nearDepth });
     // chimneys / antennas
     if (chance(0.6)) nc.fillRect(nx + bw*0.3, ny - bh - 16, 6, 16);
@@ -952,7 +977,7 @@ function buildCity() {
         const room = { x: wx, y: wy, lit, tint: lit ? pick(nearWindowWarm) : null, readyAt: 0 };
         drawApartmentWindow(nc, room, lit ? 1 : 0);
         // Keep the entire repaint patch on screen throughout the parallax drift.
-        if (wx - 2 >= driftMargin && wx + 16 <= W - driftMargin && wy - 2 >= 0 && wy + 17 <= H) {
+        if (wx - 2 >= driftMargin && wx + 16 <= WW - driftMargin && wy - 2 >= 0 && wy + 17 <= H) {
           apartmentWindows.push(room);
           if (lit) apartmentLitCount++;
         }
@@ -1131,8 +1156,8 @@ function director(now) {
     if (now >= nextLaunchAt) {
       const n = randInt(3, 6);
       for (let i = 0; i < n; i++) launchRandomRocket(true);
-      if (chance(0.25)) launchFan(rand(W*0.1, W*0.9), H*0.82);
-      if (chance(0.2)) burst(rand(W*0.1,W*0.9), H*0.8, 'mine', palette(), rand(0.9,1.3));
+      if (chance(0.25)) launchFan(sceneX(0.1, 0.9), H*0.82);
+      if (chance(0.2)) burst(sceneX(0.1, 0.9), H*0.8, 'mine', palette(), rand(0.9,1.3));
       nextLaunchAt = now + rand(120, 320);
     }
     return;
@@ -1151,9 +1176,9 @@ function director(now) {
     const gap = 60000 / Math.max(2, rocketsPerMin);
     launchRandomRocket(false);
     if (surging && chance(0.3)) launchRandomRocket(false);
-    if (chance(0.06 * base)) launchFan(rand(W*0.12, W*0.88), H*0.82);
+    if (chance(0.06 * base)) launchFan(sceneX(0.12, 0.88), H*0.82);
     if (chance(0.05 * base)) {
-      burst(rand(W*0.1,W*0.9), H*0.8, 'mine', palette(), rand(0.8,1.1));
+      burst(sceneX(0.1, 0.9), H*0.8, 'mine', palette(), rand(0.8,1.1));
     }
     nextLaunchAt = now + gap * rand(0.6, 1.4);
   }
@@ -1162,8 +1187,14 @@ function director(now) {
 const PATTERNS = ['peony','chrysanthemum','willow','palm','crossette','ring',
   'crackleChrys','doubleBreak','fish','strobe','heart','comet','multiColor'];
 
+// Launch x in world coordinates. On a panned phone view most launches land
+// in the visible slice so the screen never feels empty.
+function sceneX(a, b) {
+  if (pannable() && chance(0.75)) return camX + rand(W * a, W * b);
+  return rand(WW * a, WW * b);
+}
 function launchRandomRocket(midnight) {
-  const x = rand(W*0.08, W*0.92);
+  const x = sceneX(0.08, 0.92);
   const y = H*0.82 + rand(-8, 8);           // from rooftops/street below
   const targetY = midnight ? rand(H*0.10, H*0.42) : rand(H*0.14, H*0.46);
   const dx = rand(-1, 1) * (midnight ? 1.6 : 1.0);
@@ -1804,19 +1835,24 @@ function render(now, dt) {
 
   if (godzilla) drawGodzilla(godzilla);
 
-  // parallax city layers (gentle drift based on time -> subtle life)
+  // parallax city layers (gentle drift based on time -> subtle life); the
+  // far hills pan at half speed, everything else moves with the camera
+  const cam = Math.round(camX);
   cityLayers.forEach(L => {
     const drift = Math.sin(now*0.00004) * 6 * L.depth;
-    ctx.drawImage(L.canvas, drift, 0);
-    if (L.clock) drawClockHands(L.clock, drift, t);
+    const off = L.depth < 0.3 ? -Math.round(cam * 0.5) : -cam;
+    ctx.drawImage(L.canvas, drift + off, 0);
+    if (L.clock) drawClockHands(L.clock, drift + off, t);
   });
 
+  ctx.save();
+  ctx.translate(-cam, 0);     // world space: rooftops, fireworks, signs
   if (!godzilla || ninjaDuel) drawRooftopDuel(now, dt);
 
   // fade trail canvas (this creates the glowing trails + motion persistence)
   tctx.globalCompositeOperation = 'destination-out';
   tctx.fillStyle = 'rgba(0,0,0,0.18)';
-  tctx.fillRect(0, 0, W, H);
+  tctx.fillRect(0, 0, WW, H);
   tctx.globalCompositeOperation = 'lighter';
 
   // draw particles into trail canvas (additive)
@@ -1857,12 +1893,14 @@ function render(now, dt) {
 
   // composite trails over the scene (additive glow)
   ctx.globalCompositeOperation = 'lighter';
-  ctx.drawImage(trailCanvas, 0, 0, W, H);
+  ctx.drawImage(trailCanvas, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
 
   // LED boards + neon on top (physical signs, glow steadily)
   boards.forEach(b => drawBoard(b, now));
   drawNeon(now);
+  ctx.restore();
+  updateHud(t);
   if (composeOpen) drawPreview(now);
 
   if (godzilla?.talk) drawGodzillaBubble(godzilla, t);
@@ -1883,6 +1921,7 @@ function frame(now) {
 
   director(now);
   update(dt, now);
+  updateCamera(dt);
   render(now, dt);
   requestAnimationFrame(frame);
 }
@@ -1935,7 +1974,7 @@ window.addEventListener('keydown', e => {
     openCompose();
     return;
   }
-  if (e.key === 'm' || e.key === 'M') { soundEnabled = !soundEnabled; }
+  if (e.key === 'm' || e.key === 'M') { soundEnabled = !soundEnabled; syncSoundBtn(); }
   if (e.key === 'f' || e.key === 'F') {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
     else document.exitFullscreen?.();
@@ -1943,33 +1982,106 @@ window.addEventListener('keydown', e => {
   if (e.key === '+' || e.key === '=') intensityBias = Math.min(4, intensityBias*1.3);
   if (e.key === '-') intensityBias = Math.max(0.2, intensityBias/1.3);
 });
-canvas.addEventListener('pointerdown', e => {
-  unlockAudio();
-  // click to launch a rocket toward the click height
-  const x = e.clientX, targetY = Math.min(e.clientY, H*0.5);
+function launchAt(x, clickY) {
+  // launch a rocket from below toward the tapped height (x in world space)
+  const targetY = Math.min(clickY, H*0.5);
   const y = H*0.82;
   const g = 0.12, dy = Math.max(60, y - targetY);
   const vy = -Math.sqrt(2*g*dy);
   spawnRocket({ x, y, vx: rand(-0.6,0.6), vy, targetY,
     pattern: pick(PATTERNS), palette: palette(), size: rand(0.9,1.3) });
   playSound('whistle', 0.4, rand(1, 1.2));
-});
+}
 // Also unlock on any key (some browsers require gesture)
 window.addEventListener('keydown', unlockAudio, { once: true });
 
-// Long-press anywhere (mobile) opens the message input; a tap still launches.
-let pressTimer = 0, pressX = 0, pressY = 0;
+// Pointer gestures: tap = launch (on release), drag = pan the town on narrow
+// screens, long-press = open the message input.
+const TAP_SLOP = 10;
+let gesture = null, pressTimer = 0;
 canvas.addEventListener('pointerdown', e => {
+  unlockAudio();
+  if (gesture) return;                       // ignore extra fingers
+  gesture = { id: e.pointerId, x0: e.clientX, y0: e.clientY, cam0: camTarget,
+    lastX: e.clientX, lastT: performance.now(), vel: 0, dragging: false, longPress: false };
+  camVel = 0;
+  canvas.setPointerCapture?.(e.pointerId);
   clearTimeout(pressTimer);
-  pressX = e.clientX; pressY = e.clientY;
-  pressTimer = setTimeout(openCompose, 600);
+  pressTimer = setTimeout(() => {
+    if (gesture && !gesture.dragging) { gesture.longPress = true; openCompose(); }
+  }, 600);
 });
 canvas.addEventListener('pointermove', e => {
-  if (Math.hypot(e.clientX - pressX, e.clientY - pressY) > 12) clearTimeout(pressTimer);
+  if (!gesture || e.pointerId !== gesture.id) return;
+  const dx = e.clientX - gesture.x0;
+  if (!gesture.dragging && Math.hypot(dx, e.clientY - gesture.y0) > TAP_SLOP) {
+    gesture.dragging = true;
+    clearTimeout(pressTimer);
+    hideSwipeHint();
+  }
+  if (!gesture.dragging || !pannable()) return;
+  // follow the finger, with rubber-band resistance past the scene edges
+  const raw = gesture.cam0 - dx, max = WW - W;
+  camTarget = raw < 0 ? raw * 0.35 : raw > max ? max + (raw - max) * 0.35 : raw;
+  const nowT = performance.now(), dtMove = Math.max(1, nowT - gesture.lastT);
+  gesture.vel = 0.8 * (-(e.clientX - gesture.lastX) / dtMove * 1000) + 0.2 * gesture.vel;
+  gesture.lastX = e.clientX; gesture.lastT = nowT;
 });
-['pointerup', 'pointercancel', 'pointerleave'].forEach(ev =>
-  canvas.addEventListener(ev, () => clearTimeout(pressTimer)));
+canvas.addEventListener('pointerup', e => {
+  if (!gesture || e.pointerId !== gesture.id) return;
+  unlockAudio();
+  clearTimeout(pressTimer);
+  if (gesture.dragging) {
+    // inertia only if the finger was still moving when lifted
+    if (performance.now() - gesture.lastT < 80) camVel = gesture.vel;
+  } else if (!gesture.longPress) {
+    launchAt(e.clientX + camX, e.clientY);
+  }
+  gesture = null;
+});
+canvas.addEventListener('pointercancel', () => { clearTimeout(pressTimer); gesture = null; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+// Eases camX toward camTarget; glides on after a fling and springs back
+// inside the scene edges.
+function updateCamera(dt) {
+  if (!pannable()) { camX = camTarget = 0; camVel = 0; return; }
+  if (!gesture || !gesture.dragging) {
+    camTarget += camVel * dt;
+    camVel *= Math.pow(0.03, dt);               // friction
+    if (Math.abs(camVel) < 5) camVel = 0;
+    const inside = clampCam(camTarget);
+    if (inside !== camTarget) {                 // spring back from overscroll
+      camVel = 0;
+      camTarget += (inside - camTarget) * Math.min(1, dt * 10);
+      if (Math.abs(inside - camTarget) < 0.5) camTarget = inside;
+    }
+  }
+  camX += (camTarget - camX) * Math.min(1, dt * 14);
+}
+
+// HUD: countdown chip while the countdown board is panned out of view,
+// a one-time swipe hint and a sound toggle on touch screens.
+const hudCount = document.getElementById('hud-count');
+const swipeHint = document.getElementById('swipe-hint');
+const soundBtn = document.getElementById('snd');
+let hudText = '';
+function updateHud(t) {
+  const main = boards[0];
+  const offscreen = main && pannable() &&
+    (main.x + main.w < camX + 8 || main.x > camX + W - 8);
+  const text = offscreen && isNewYearsEve(t) ? countdownText(t) + ' TO NEW YEAR' : '';
+  if (text !== hudText) {
+    hudText = text;
+    hudCount.textContent = text;
+    hudCount.hidden = !text;
+  }
+}
+function hideSwipeHint() { swipeHint.classList.add('gone'); }
+setTimeout(hideSwipeHint, 6000);
+function syncSoundBtn() { soundBtn.textContent = soundEnabled ? '\u{1F50A}' : '\u{1F507}'; }
+soundBtn.addEventListener('click', () => { unlockAudio(); soundEnabled = !soundEnabled; syncSoundBtn(); });
+syncSoundBtn();
 
 /* ============================================================ MESSAGES === */
 // Visitors' New Year messages: polled from the server, shown on the boards.
@@ -2092,8 +2204,8 @@ document.getElementById('pen').addEventListener('click', openCompose);
 /* ----------------------------------------------------------------- boot --- */
 initAudio();
 resize();
-trailCanvas.width = W; trailCanvas.height = H;
-window.addEventListener('resize', () => { trailCanvas.width = W; trailCanvas.height = H; });
+trailCanvas.width = WW; trailCanvas.height = H;
+window.addEventListener('resize', () => { trailCanvas.width = WW; trailCanvas.height = H; });
 requestAnimationFrame(frame);
 pollMessages();
 </script>
