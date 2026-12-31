@@ -105,11 +105,129 @@ Behind a reverse proxy the client IP is the last `X-Forwarded-For` hop. If
 another proxy (e.g. Cloudflare) sits in front, set `IP_HEADER` (e.g.
 `cf-connecting-ip`) so rate limits are per visitor, not per proxy.
 
-## Docker deployment
+## Deployment (production)
+
+Read this section in full before deploying. It is written so it can be followed
+without other context.
+
+### What runs
+
+- **Image:** `ghcr.io/pikselimaa/fireworks:latest` (also tagged with the commit
+  SHA). GitHub Actions (`.github/workflows/publish.yml`) builds and pushes it on
+  every push to `main`.
+- **Process:** `node server.js` (Node 22, no npm dependencies). Since the
+  visitor-message feature this is **no longer nginx**: the container
+  serves the static files *and* the `/api/messages` API.
+- **Port:** the container listens on **80** (same as the old nginx image), so an
+  existing reverse-proxy target does not change.
+- **Health:** `GET /healthz` returns `{"ok":true}`. The image has a Docker
+  `HEALTHCHECK` using it.
+
+### Required: persistent volume
+
+Visitor messages are stored in `/data/messages.json` inside the container.
+**Mount a volume at `/data`**, otherwise every redeploy (including Watchtower
+updates) wipes the messages.
+
+```yaml
+services:
+  fireworks:
+    image: ghcr.io/pikselimaa/fireworks:latest
+    restart: unless-stopped
+    volumes:
+      - fireworks-data:/data
+volumes:
+  fireworks-data:
+```
+
+The file is small (at most 200 messages) and written atomically.
+
+### Environment variables
+
+| Variable    | Default | Purpose |
+|-------------|---------|---------|
+| `PORT`      | `80`    | Listen port inside the container. |
+| `DATA_DIR`  | `/data` | Where `messages.json` is stored. |
+| `IP_HEADER` | *(unset)* | Request header holding the real visitor IP, e.g. `cf-connecting-ip` (Cloudflare) or `x-real-ip`. |
+
+**Choosing `IP_HEADER`:** the server rate-limits 1 message per visitor IP per
+minute. Without `IP_HEADER` it uses the **last** entry of `X-Forwarded-For`,
+which is correct when exactly one reverse proxy (Traefik, nginx, Caddy, NPM...)
+sits in front of the container.
+
+- **One reverse proxy, no CDN in front:** leave `IP_HEADER` unset. Make sure
+  the proxy sets `X-Forwarded-For` (Traefik, Caddy and NPM do by default; plain
+  nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
+- **Cloudflare (proxied/orange cloud) in front of the reverse proxy:** set
+  `IP_HEADER=cf-connecting-ip`. Otherwise the last hop is a Cloudflare edge IP
+  and all visitors share one rate limit.
+- **Only set `IP_HEADER` if the proxy in front always sets or overwrites that
+  header.** Otherwise visitors can spoof it to bypass the rate limit.
+
+If the rate limit seems shared by everyone ("One message per minute" right
+after someone else posted), the IP setting is wrong.
+
+### Reverse proxy requirements
+
+- Route all paths (`/`, `/sounds/*`, `/api/messages`, `/healthz`) to the
+  container on port 80. No path rewriting.
+- Allow `GET` and `POST` (`POST /api/messages`, JSON body under 2 KB).
+- No caching of `/api/*` (the server already sends `Cache-Control: no-store`).
+
+### Watchtower (auto-deploy)
+
+The flow is: push to `main` → CI pushes `:latest` to GHCR → Watchtower pulls it
+and recreates the container (volume and env are kept).
+
+- If Watchtower runs with `--label-enable`, add the label
+  `com.centurylinklabs.watchtower.enable=true` to the service.
+- If the GHCR package is **private**, the host needs `docker login ghcr.io`
+  (PAT with `read:packages`) and Watchtower needs that `config.json` mounted.
+  If it is **public**, no login is needed.
+
+### First deploy / migration from the nginx image
+
+1. Add the `/data` volume (and `IP_HEADER` if needed) to the service definition.
+2. `docker compose pull && docker compose up -d`
+3. Verify:
+   ```sh
+   curl -fsS https://fireworks.pikselimaa.fi/healthz            # {"ok":true}
+   curl -fsS https://fireworks.pikselimaa.fi/api/messages       # {"messages":[...]}
+   curl -fsS -X POST -H 'Content-Type: application/json' \
+        -d '{"text":"deploy test"}' https://fireworks.pikselimaa.fi/api/messages
+   docker compose exec fireworks cat /data/messages.json        # contains "DEPLOY TEST"
+   ```
+   A second POST within a minute must return `429`. That shows the rate limit
+   works. Then remove the test message (below).
+
+### Removing a message (moderation)
+
+The server keeps messages in memory and overwrites the file on every new post,
+so **stop the container before editing**:
+
+```sh
+docker compose stop fireworks
+docker compose run --rm --no-deps --entrypoint vi fireworks /data/messages.json   # delete the entry
+docker compose start fireworks
+```
+
+To clear everything, write `[]` to the file the same way. Browsers that already
+fetched a message keep showing it until they reload.
+
+### Rollback
+
+Pin the previous image by commit SHA and recreate:
+
+```sh
+# in docker-compose: image: ghcr.io/pikselimaa/fireworks:<previous-sha>
+docker compose up -d
+```
+
+The data format is the same in every version, so the volume can stay.
+
+### Local Docker run
 
 ```sh
 docker build -t fireworks .
 docker run -d -p 8080:80 -v fireworks-data:/data --restart unless-stopped --name fireworks fireworks
 ```
-
-CI pushes `ghcr.io/pikselimaa/fireworks:latest` on every push to `main`.
