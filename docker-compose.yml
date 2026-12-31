@@ -3,7 +3,13 @@ services:
     build: .
     image: ghcr.io/pikselimaa/fireworks:latest
     restart: unless-stopped
+    volumes:
+      - fireworks-data:/data
+    # environment:
+    #   IP_HEADER: cf-connecting-ip   # if behind Cloudflare
     networks: [bridge]
+volumes:
+  fireworks-data:
 networks:
   bridge:
     external: true
