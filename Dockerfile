@@ -1,4 +1,9 @@
-FROM nginx:alpine
-COPY index.html godzilla.png /usr/share/nginx/html/
-COPY sounds/ /usr/share/nginx/html/sounds/
+FROM node:22-alpine
+WORKDIR /app
+COPY server.js index.html godzilla.png ./
+COPY sounds/ ./sounds/
+ENV PORT=80 DATA_DIR=/data
+VOLUME /data
 EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1/healthz || exit 1
+CMD ["node", "server.js"]
