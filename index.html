@@ -127,6 +127,7 @@ const ADS = [
   'AURAJOKI RANTARAVINTOLA * TERASSI AUKI',
   'FÖLI * JOUKKOLIIKENNE KULKEE',
   'KUPITAAN KUNTOSALI * LIKU UUTENA VUOTENA',
+  'PIKSELIMAA',
 ];
 const NAMES = ['Aino','Ville','Sofia','Mikko','Emma','Juho','Sara','Eetu','Helmi','Onni',
   'Aada','Elias','Venla','Oskari','Iida','Niilo','Siiri','Leevi','Eevi','Toivo',
@@ -190,6 +191,16 @@ function initAudio() {
 function unlockAudio() {
   if (audioUnlocked) return;
   audioUnlocked = true;
+  // Chrome autoplay policy requires an actual play() INSIDE the user gesture
+  // to mark the element as user-activated; later plays from the animation
+  // loop are otherwise rejected (NotAllowedError). Mute them, so this is
+  // silent — normal audible plays in playSound() are then permitted.
+  audioPool.forEach(a => {
+    a.src = 'sounds/bang1.ogg';
+    a.volume = 0;
+    const p = a.play();
+    if (p && p.catch) p.catch(() => {});
+  });
   // Warm up: load every file once so later plays are instant.
   Object.values(SOUND_FILES).flat().forEach(src => {
     const a = new Audio();
@@ -778,13 +789,20 @@ function drawLED(now) {
   ctx.fillStyle = '#0a0300';
   ctx.fillRect(b.x, b.y, b.w, b.h);
 
-  // LED colour: retro red/orange
-  const ledColor = '#ff5a1f';
+  // LED colour: retro red/orange — but PIKSELIMAA is a C64-green neon sign
+  const isPikselimaa = text === 'PIKSELIMAA';
+  const ledColor = isPikselimaa ? '#00e436' : '#ff5a1f';
   ctx.save();
-  ctx.shadowColor = '#ff3c00';
-  ctx.shadowBlur = 6;
+  ctx.shadowColor = isPikselimaa ? '#00ff44' : '#ff3c00';
+  ctx.shadowBlur = isPikselimaa ? 10 : 6;
+  if (isPikselimaa) {
+    // subtle neon flicker: slow breathing + occasional small dip
+    ctx.globalAlpha = 0.85 + 0.15 * Math.sin(now * 0.01);
+    if (chance(0.03)) ctx.globalAlpha = 0.6;
+  }
 
-  const dot = mode === 'countdown' ? Math.min(3.2, b.h/9) : Math.min(2.4, b.h/11);
+  const dot = Math.min((b.w - 16) / textWidth(text, 1),
+    mode === 'countdown' ? (b.h - 16) / 7 : b.h / 11);
 
   if (mode === 'countdown') {
     // centred static HH:MM:SS
@@ -799,10 +817,9 @@ function drawLED(now) {
     // scrolling text (happy new year / ads / confessions)
     const w = textWidth(text, dot);
     ledScroll += 0.6;
-    const gap = b.w + 40;
-    const total = w + gap;
-    const offset = (ledScroll % total);
-    const sx = b.x + b.w - offset;
+    const span = b.w + w + 32;
+    const offset = (ledScroll % span);
+    const sx = b.x + b.w - 8 - offset;
     drawMatrix(ctx, text, sx, b.y + (b.h - 7*dot)/2, dot, ledColor);
   }
   ctx.restore();
