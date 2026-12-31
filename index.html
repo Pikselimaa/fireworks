@@ -615,6 +615,65 @@ let ninjaRoofs = [];
 let ledBuilding = null;
 const HORIZON = 0.66;  // fraction of H where rooftops sit (8th-floor vantage)
 
+const nearWindowWarm = ['#a36844', '#e7aa65', '#c7884b', '#efc687', '#b28860'];
+const nearFacade = '#070912';
+const apartmentLightTarget = 0.65;
+let apartmentWindows = [], apartmentContext, apartmentLitCount = 0;
+let apartmentTime = 0, nextApartmentChange = 0, apartmentTransition = null;
+
+function drawApartmentWindow(c, { x, y, tint }, level) {
+  if (level > 0) {
+    c.fillStyle = tint;
+    c.globalAlpha = 0.1 * level;
+    c.fillRect(x - 2, y - 2, 18, 19);
+  }
+  if (level < 1) {
+    c.fillStyle = '#151a2a';
+    c.globalAlpha = 1;
+    c.fillRect(x, y, 14, 15);
+  }
+  if (level > 0) {
+    c.fillStyle = tint;
+    c.globalAlpha = level;
+    c.fillRect(x, y, 14, 15);
+  }
+  c.globalAlpha = 1;
+}
+
+function updateApartmentLights(dt) {
+  if (dt <= 0 || !apartmentWindows.length) return;
+  if (nextApartmentChange === 0) nextApartmentChange = rand(3, 8);
+  apartmentTime += dt;
+
+  if (apartmentTransition) {
+    const { window: room, start } = apartmentTransition;
+    const c = apartmentContext;
+    const progress = Math.min(1, (apartmentTime - start) / 0.5);
+    const eased = progress * progress * (3 - 2 * progress);
+    c.save();
+    c.fillStyle = nearFacade;
+    c.fillRect(room.x - 2, room.y - 2, 18, 19);
+    drawApartmentWindow(c, room, room.lit ? eased : 1 - eased);
+    c.restore();
+    if (progress === 1) apartmentTransition = null;
+  }
+
+  if (apartmentTime < nextApartmentChange) return;
+  nextApartmentChange = apartmentTime + rand(3, 8);
+  const ready = apartmentWindows.filter(room => room.readyAt <= apartmentTime);
+  if (!ready.length) return;
+  const litFraction = apartmentLitCount / apartmentWindows.length;
+  // Steer toward the target while leaving either direction possible.
+  const turnOn = chance(Math.max(0.15, Math.min(0.85, 0.5 + 3 * (apartmentLightTarget - litFraction))));
+  const preferred = ready.filter(room => room.lit !== turnOn);
+  const room = pick(preferred.length ? preferred : ready);
+  room.lit = !room.lit;
+  room.tint ??= pick(nearWindowWarm);
+  room.readyAt = apartmentTime + 45;
+  apartmentLitCount += room.lit ? 1 : -1;
+  apartmentTransition = { window: room, start: apartmentTime };
+}
+
 function buildCity() {
   cityLayers = [];
   ninjaRoofs = [];
@@ -862,8 +921,14 @@ function buildCity() {
   const nc = near.getContext('2d');
   const ny = H * 0.86;
   const nearDepth = 0.7;
-  nc.fillStyle = '#070912';
-  const nearWindowWarm = ['#a36844', '#e7aa65', '#c7884b', '#efc687', '#b28860'];
+  nc.fillStyle = nearFacade;
+  apartmentWindows = [];
+  apartmentContext = nc;
+  apartmentLitCount = 0;
+  apartmentTime = 0;
+  nextApartmentChange = 0;
+  apartmentTransition = null;
+  const driftMargin = Math.ceil(6 * nearDepth);
   let nx = -30;
   while (nx < W + 30) {
     const bw = rand(80, 200), bh = rand(40, 90);
@@ -883,17 +948,17 @@ function buildCity() {
     for (let wy = Math.round(ny - bh + 18); wy + 15 < H; wy += 33) {
       for (let col = 0; col < cols; col++) {
         const wx = Math.round(nx + 12 + (col + 0.5) * colWidth - 7);
-        const lit = chance(0.65);
-        nc.fillStyle = lit ? pick(nearWindowWarm) : '#151a2a';
-        if (lit) {
-          nc.globalAlpha = 0.1;
-          nc.fillRect(wx - 2, wy - 2, 18, 19);
-          nc.globalAlpha = 1;
+        const lit = chance(apartmentLightTarget);
+        const room = { x: wx, y: wy, lit, tint: lit ? pick(nearWindowWarm) : null, readyAt: 0 };
+        drawApartmentWindow(nc, room, lit ? 1 : 0);
+        // Keep the entire repaint patch on screen throughout the parallax drift.
+        if (wx - 2 >= driftMargin && wx + 16 <= W - driftMargin && wy - 2 >= 0 && wy + 17 <= H) {
+          apartmentWindows.push(room);
+          if (lit) apartmentLitCount++;
         }
-        nc.fillRect(wx, wy, 14, 15);
       }
     }
-    nc.fillStyle = '#070912';
+    nc.fillStyle = nearFacade;
     nx += bw + rand(10, 40);
   }
   cityLayers.push({ canvas: near, depth: nearDepth });
@@ -1120,6 +1185,7 @@ function launchRandomRocket(midnight) {
 let lastT = 0, running = true;
 
 function update(dt, now) {
+  updateApartmentLights(dt);
   // rockets
   const step = dt * 60;                 // normalize to ~60fps units
   for (let i = rockets.length - 1; i >= 0; i--) {
