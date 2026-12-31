@@ -1,0 +1,9 @@
+services:
+  fireworks:
+    build: .
+    image: ghcr.io/pikselimaa/fireworks:latest
+    restart: unless-stopped
+    networks: [bridge]
+networks:
+  bridge:
+    external: true

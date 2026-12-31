@@ -90,3 +90,12 @@ fireworks/
 
 Verified with a headless Chromium screenshot and `node --check` —
 zero console errors.
+
+## Docker deployment
+
+```sh
+docker build -t fireworks .
+docker run -d -p 8080:80 --restart unless-stopped --name fireworks fireworks
+```
+
+Pikselimaa production pattern: CI builds `ghcr.io/pikselimaa/fireworks:latest` (staging), manual tag promotes to `:stable`, T430 Watchtower pulls.
