@@ -1,4 +1,4 @@
 FROM nginx:alpine
-COPY index.html /usr/share/nginx/html/index.html
+COPY index.html godzilla.png /usr/share/nginx/html/
 COPY sounds/ /usr/share/nginx/html/sounds/
 EXPOSE 80
