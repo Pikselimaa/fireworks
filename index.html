@@ -611,11 +611,13 @@ function crossetteSplit(p) {
 // Stylized flat-vector skyline with parallax silhouette layers, lit windows,
 // Turku Cathedral (Tuomiokirkko) and a New-Year LED building.
 let cityLayers = [];   // pre-rendered offscreen canvases per layer
+let ninjaRoofs = [];
 let ledBuilding = null;
 const HORIZON = 0.66;  // fraction of H where rooftops sit (8th-floor vantage)
 
 function buildCity() {
   cityLayers = [];
+  ninjaRoofs = [];
   ledBuilding = null;
 
   // --- far layer: distant hills + faint towers (darkest, slowest parallax) ---
@@ -859,11 +861,15 @@ function buildCity() {
   near.width = W; near.height = H;
   const nc = near.getContext('2d');
   const ny = H * 0.86;
+  const nearDepth = 0.7;
   nc.fillStyle = '#070912';
+  const nearWindowWarm = ['#a36844', '#e7aa65', '#c7884b', '#efc687', '#b28860'];
   let nx = -30;
   while (nx < W + 30) {
     const bw = rand(80, 200), bh = rand(40, 90);
     nc.fillRect(nx, ny - bh, bw, H);
+    const left = Math.max(5, nx), right = Math.min(W - 5, nx + bw);
+    if (right - left >= 68) ninjaRoofs.push({ left, right, y: ny - bh, depth: nearDepth });
     // chimneys / antennas
     if (chance(0.6)) nc.fillRect(nx + bw*0.3, ny - bh - 16, 6, 16);
     if (chance(0.4)) {
@@ -871,9 +877,35 @@ function buildCity() {
       nc.beginPath(); nc.moveTo(nx + bw*0.7, ny - bh);
       nc.lineTo(nx + bw*0.7, ny - bh - 26); nc.stroke();
     }
+    // Keep facade lighting on the cached layer.
+    const cols = Math.max(2, Math.floor((bw - 24) / 28));
+    const colWidth = (bw - 24) / cols;
+    for (let wy = Math.round(ny - bh + 18); wy + 15 < H; wy += 33) {
+      for (let col = 0; col < cols; col++) {
+        const wx = Math.round(nx + 12 + (col + 0.5) * colWidth - 7);
+        const lit = chance(0.65);
+        nc.fillStyle = lit ? pick(nearWindowWarm) : '#151a2a';
+        if (lit) {
+          nc.globalAlpha = 0.1;
+          nc.fillRect(wx - 2, wy - 2, 18, 19);
+          nc.globalAlpha = 1;
+        }
+        nc.fillRect(wx, wy, 14, 15);
+      }
+    }
+    nc.fillStyle = '#070912';
     nx += bw + rand(10, 40);
   }
-  cityLayers.push({ canvas: near, depth: 0.7 });
+  cityLayers.push({ canvas: near, depth: nearDepth });
+  if (ninjaDuel) {
+    const roof = selectNinjaRoof();
+    if (roof) {
+      ninjaDuel.roof = roof;
+    } else {
+      ninjaDuel = null;
+      ninjaDelay = rand(120, 300);
+    }
+  }
 }
 
 /* --------------------------------------------------- LED dot-matrix draw -- */
@@ -1378,6 +1410,280 @@ function drawGodzillaBubble(pose, t) {
   ctx.restore();
 }
 
+/* ---------------------------------------------------------- rooftop duel -- */
+/* Each local unit maps to one pixel in the offscreen sprite layer. */
+function drawNinja(c, x, y, facing, red, pose) {
+  const { run, phase, crouch, lean, arm, air } = pose;
+  const dark = '#11172b', fabric = '#202a48', seam = '#3e5171', edge = '#677c9a';
+  const dim = red ? '#702945' : '#1a5d7d';
+  const accent = red ? '#ed4f73' : '#32b5ec';
+  const flash = red ? '#ffaeae' : '#a9efff';
+  const round = Math.round;
+  const squat = round(crouch * 6), hx = round(lean * 3);
+  const hy = -24 + squat, hip = -10 + squat;
+  const handY = round(-13 + crouch * 4);
+  const stride = Math.sin(phase) * run;
+  const toss = round(2 * Math.sin(phase + 0.6));
+
+  c.save();
+  c.translate(round(x), round(y));
+  c.scale(facing, 1);
+
+  function px(color, x, y, w = 1, h = 1) {
+    c.fillStyle = color;
+    c.fillRect(x, y, w, h);
+  }
+
+  function line(color, x, y, endX, endY, width = 1) {
+    const dx = Math.abs(endX - x), dy = Math.abs(endY - y);
+    const sx = Math.sign(endX - x), sy = Math.sign(endY - y), center = width >> 1;
+    let err = dx - dy;
+    c.fillStyle = color;
+    for (;;) {
+      c.fillRect(x - center, y - center, width, width);
+      if (x === endX && y === endY) break;
+      const twice = 2 * err;
+      if (twice > -dy) { err -= dy; x += sx; }
+      if (twice < dx) { err += dx; y += sy; }
+    }
+  }
+
+  function leg(side, color, trim) {
+    const ankle = round(side * (5 + crouch) * (1 - run) + stride * side * 8 + air * (side * 3 - 1));
+    const sole = -round(Math.max(0, -side * stride) * 4 + air * (3 + side));
+    const knee = round(ankle * 0.6 + 2 + crouch * 2 + air * 2);
+    const kneeY = Math.min(sole - 3, round((hip + sole) / 2 + crouch - air * 2));
+    line(dark, side, hip, knee, kneeY, 5);
+    line(dark, knee, kneeY, ankle, sole - 2, 5);
+    line(color, side, hip, knee, kneeY, 3);
+    line(color, knee, kneeY, ankle, sole - 2, 3);
+    px(trim, knee - 1, kneeY, 2);
+    px(trim, ankle - 1, sole - 3, 3);
+    px(dark, ankle - 2, sole - 1, 6, 2);
+    px(color, ankle, sole - 1, 3);
+  }
+
+  // Loose band tails trail away from the face.
+  line(dim, hx - 4, hy + 3, hx - 10, hy + 4 + toss, 2);
+  line(dim, hx - 10, hy + 4 + toss, hx - 15, hy + 7 + toss, 2);
+  line(accent, hx - 4, hy + 2, hx - 10, hy + 1 + toss, 2);
+  line(accent, hx - 10, hy + 1 + toss, hx - 15, hy + 2 + toss);
+  px(flash, hx - 13, hy + 1 + toss, 2);
+
+  leg(-1, fabric, dim);
+  line(dark, hx - 2, hy + 8, hx - 5, hy + 13, 5);
+  line(seam, hx - 2, hy + 9, hx - 5, hy + 13, 3);
+  line(dim, hx - 5, hy + 13, hx - 7 + round(stride * 2), hy + 11, 3);
+  leg(1, seam, accent);
+
+  line(dark, hx, hy + 8, 0, hip, 9);
+  line(fabric, hx, hy + 8, 0, hip, 7);
+  line(seam, hx - 2, hy + 8, 1, hip - 2, 2);
+  line(accent, hx + 2, hy + 8, -1, hip - 2);
+  px(dim, -4, hip - 1, 8, 2);
+  px(accent, -3, hip - 1, 7);
+  px(flash, 1, hip - 1, 2);
+  px(accent, -4, hip + 1, 2, 2);
+
+  px(dark, hx - 5, hy + 1, 12, 8);
+  px(dark, hx - 3, hy - 1, 8, 11);
+  px(seam, hx - 3, hy, 8, 8);
+  px(fabric, hx - 4, hy + 2, 10, 6);
+  px(edge, hx - 2, hy, 5);
+  px(accent, hx - 5, hy + 2, 4, 2);
+  px('#121726', hx - 1, hy + 3, 7, 3);
+  px('#d7a495', hx, hy + 4, 6);
+  px('#fff2cd', hx + 2, hy + 4, 2);
+  px(flash, hx + 5, hy + 4);
+  px(seam, hx + 2, hy + 6, 4);
+  px(accent, hx - 2, hy + 8, 6);
+
+  const elbowX = 3 + round(lean), elbowY = handY + 3 - round(air);
+  line(dark, hx + 3, hy + 9, elbowX, elbowY, 5);
+  line(seam, hx + 3, hy + 9, elbowX, elbowY, 3);
+  line(dark, elbowX, elbowY, 6, handY, 5);
+  line(fabric, elbowX, elbowY, 6, handY, 3);
+  px(accent, 4, handY + 1, 2, 2);
+
+  const dx = Math.cos(arm), dy = Math.sin(arm);
+  const guardX = 6 + round(dx * 2), guardY = handY + round(dy * 2);
+  const tipX = 6 + round(dx * 17), tipY = handY + round(dy * 17);
+  line(dark, guardX, guardY, tipX, tipY, 3);
+  line('#6c98ae', guardX, guardY, tipX, tipY, 2);
+  line('#edfaff', 6 + round(dx * 4), handY + round(dy * 4), tipX, tipY);
+  line(accent, guardX - round(dy * 2), guardY + round(dx * 2),
+    guardX + round(dy * 2), guardY - round(dx * 2));
+  px(flash, 6, handY);
+  c.restore();
+}
+
+const NINJA_ROOF_UNITS = 96;
+const NINJA_MARGIN = 18;
+const ninjaCanvas = document.createElement('canvas');
+ninjaCanvas.width = NINJA_ROOF_UNITS + 2 * NINJA_MARGIN;
+ninjaCanvas.height = 66;
+const ninjaCtx = ninjaCanvas.getContext('2d');
+ninjaCtx.translate(NINJA_MARGIN, 0);
+let ninjaDelay = rand(20, 60);
+let ninjaDuel = null;
+
+// Choreography keyframes: time, roof position, lift, facing, run, crouch,
+// lean, sword angle. Lift is measured upward from the roof.
+const NINJA_BLUE = [
+  [0,    1,-30, 1,1,0, .9,-.6],
+  [ .45,13, 13, 1,1,0, .9,-.3],
+  [ .92,24,  0, 1,1,.6,.7,-.5],
+  [1.32,25,  0, 1,0,.1,.2,-1.45],
+  [1.68,33,  0, 1,0,.1,.8,-.48],
+  [1.98,26,  0, 1,0,.6,-.6,-.95],
+  [2.50,30,  0, 1,0,0, .2,-1.3],
+  [2.85,34,  0, 1,0,0, .8,.32],
+  [3.18,28,  0, 1,0,.8,-.7,-.42],
+  [3.68,29,  0, 1,0,.8,.2,-1.1],
+  [4.23,46, 34, 1,0,0, .7,-.3],
+  [4.64,68, 23,-1,0,0,-.2,-1.1],
+  [5.06,72,  0,-1,0,.8,-.7,-.6],
+  [5.43,68,  0,-1,0,0, .2,-1.6],
+  [5.84,62,  0,-1,0,0, .8,-.55],
+  [6.15,69,  0,-1,0,.4,-.7,-.9],
+  [6.55,67,  0,-1,0,.3,.2,-1.35],
+  [6.88,62,  0,-1,0,.6,.8,.45],
+  [7.23,72,  0,-1,0,.7,-.8,-1.2],
+  [7.62,74,  0, 1,1,.3,.8,-1.45],
+  [8.40,90,  0, 1,1,0, .9,-1.55],
+  [8.75,97,  8, 1,1,0, .9,-1.35],
+  [9.25,99,-30, 1,1,0, .9,-1.35],
+];
+const NINJA_RED = [
+  [0,   95,-30,-1,1,0, .9,-.6],
+  [ .48,82, 11,-1,1,0, .9,-.35],
+  [1.02,73,  0,-1,1,.7,.7,-.85],
+  [1.40,69,  0,-1,0,.1,.2,-.92],
+  [1.68,63,  0,-1,0,.1,.8,-.48],
+  [2.03,72,  0,-1,0,.7,-.8,-.65],
+  [2.48,67,  0,-1,0,.1,.5,-1.8],
+  [2.85,62,  0,-1,0,.75,.8,-.07],
+  [3.18,69,  0,-1,0,.4,-.8,-.72],
+  [3.70,65,  0,-1,0,.5,.5,-1.5],
+  [4.28,56,  0,-1,0,1,-.4,-1.9],
+  [4.66,47,  0, 1,1,.6,.8,-.3],
+  [5.06,34,  0, 1,1,.4,.6,-.55],
+  [5.43,34,  0, 1,0,0, .3,-.25],
+  [5.84,33,  0, 1,0,0, .8,-.55],
+  [6.15,26,  0, 1,0,.5,-.7,-1.2],
+  [6.55,30,  0, 1,0,.2,.3,-1.5],
+  [6.88,34,  0, 1,0,.2,.9,.29],
+  [7.23,25,  0, 1,0,.7,-.8,-.38],
+  [7.62,22,  0,-1,1,.3,.8,-1.45],
+  [8.40, 6,  0,-1,1,0, .9,-1.55],
+  [8.75,-1,  8,-1,1,0, .9,-1.35],
+  [9.25,-3,-30,-1,1,0, .9,-1.35],
+];
+const NINJA_DURATION = NINJA_BLUE.at(-1)[0];
+const NINJA_CLASHES = [1.68, 2.85, 5.84, 6.88];
+
+function ninjaPose(path, age) {
+  const idx = path.findIndex(frame => frame[0] > age);
+  const a = path[idx - 1], b = path[idx];
+  const p = (age - a[0]) / (b[0] - a[0]);
+  const mix = i => a[i] + (b[i] - a[i]) * p;
+  const ascent = b[2] > a[2] && path[idx + 1]?.[2] < b[2];
+  const descent = b[2] < a[2] && path[idx - 2]?.[2] < a[2];
+  const liftProgress = ascent ? p * (2 - p) : descent ? p * p : p;
+  const lift = a[2] + (b[2] - a[2]) * liftProgress;
+  return {
+    x: mix(1), y: ninjaCanvas.height - lift,
+    facing: p < 0.5 ? a[3] : b[3],
+    run: mix(4), phase: age * 29, crouch: mix(5),
+    lean: mix(6), arm: mix(7), air: Math.min(1, Math.abs(lift) / 12),
+  };
+}
+
+function ninjaBlade(pose) {
+  const { x, y, facing, crouch, arm } = pose;
+  return {
+    x: Math.round(x) + facing * (6 + Math.round(Math.cos(arm) * 2)),
+    y: Math.round(y) + Math.round(-13 + crouch * 4) + Math.round(Math.sin(arm) * 2),
+    dx: facing * (Math.round(Math.cos(arm) * 17) - Math.round(Math.cos(arm) * 2)),
+    dy: Math.round(Math.sin(arm) * 17) - Math.round(Math.sin(arm) * 2),
+  };
+}
+
+function ninjaImpact(age) {
+  const a = ninjaBlade(ninjaPose(NINJA_BLUE, age));
+  const b = ninjaBlade(ninjaPose(NINJA_RED, age));
+  const cross = a.dx * b.dy - a.dy * b.dx;
+  if (!cross) return null;
+  const x = b.x - a.x, y = b.y - a.y;
+  const alongA = (x * b.dy - y * b.dx) / cross;
+  const alongB = (x * a.dy - y * a.dx) / cross;
+  if (alongA < 0 || alongA > 1 || alongB < 0 || alongB > 1) return null;
+  return { x: Math.round(a.x + alongA * a.dx), y: Math.round(a.y + alongA * a.dy) };
+}
+
+function drawNinjaSparks(c, age) {
+  const clash = NINJA_CLASHES.find(time => age >= time && age < time + 0.26);
+  if (clash === undefined) return;
+  const impact = ninjaImpact(clash);
+  if (!impact) return;
+  const { x, y } = impact;
+  const elapsed = age - clash;
+  const spread = 3 + Math.round(elapsed * 52);
+  c.fillStyle = '#ffcb62';
+  c.globalAlpha = 1 - elapsed / 0.26;
+  for (const [dx, dy] of [[-1,-1], [1,-1], [-1,0.3], [1,0.4], [0.2,-0.65]]) {
+    c.fillRect(x + Math.round(spread * dx), y + Math.round(spread * dy), 2, 1);
+  }
+  if (elapsed < 0.09) {
+    c.fillStyle = '#fff8dd';
+    c.fillRect(x - 4, y - 1, 9, 3);
+    c.fillRect(x - 1, y - 4, 3, 9);
+  }
+  c.globalAlpha = 1;
+}
+
+function selectNinjaRoof() {
+  const wideRoofs = ninjaRoofs.filter(roof => roof.right - roof.left >= 130);
+  const roofs = wideRoofs.length ? wideRoofs : ninjaRoofs;
+  return roofs.length ? pick(roofs) : null;
+}
+
+function drawRooftopDuel(now, dt) {
+  if (!ninjaDuel) {
+    ninjaDelay -= dt;
+    if (ninjaDelay > 0) return;
+    const roof = selectNinjaRoof();
+    if (!roof) {
+      ninjaDelay = rand(120, 300);
+      return;
+    }
+    ninjaDuel = { roof, age: 0 };
+  }
+  const { roof, age } = ninjaDuel;
+  if (age >= NINJA_DURATION) {
+    ninjaDuel = null;
+    ninjaDelay = rand(120, 300);
+    return;
+  }
+
+  ninjaCtx.clearRect(-NINJA_MARGIN, 0, ninjaCanvas.width, ninjaCanvas.height);
+  const blue = ninjaPose(NINJA_BLUE, age), red = ninjaPose(NINJA_RED, age);
+  drawNinja(ninjaCtx, blue.x, blue.y, blue.facing, false, blue);
+  drawNinja(ninjaCtx, red.x, red.y, red.facing, true, red);
+  drawNinjaSparks(ninjaCtx, age);
+
+  const scale = Math.min((roof.right - roof.left) / NINJA_ROOF_UNITS, 2);
+  const width = ninjaCanvas.width * scale;
+  const height = ninjaCanvas.height * scale;
+  const drift = Math.sin(now*0.00004) * 6 * roof.depth;
+  const left = (roof.left + roof.right - width) / 2 + drift;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(ninjaCanvas, left, roof.y - height, width, height);
+  ctx.restore();
+  ninjaDuel.age += dt;
+}
+
 /* --------------------------------------------------------------- render --- */
 // Trails: draw onto a persistent "trail" canvas that fades each frame.
 const trailCanvas = document.createElement('canvas');
@@ -1438,6 +1744,8 @@ function render(now, dt) {
     ctx.drawImage(L.canvas, drift, 0);
     if (L.clock) drawClockHands(L.clock, drift, t);
   });
+
+  if (!godzilla || ninjaDuel) drawRooftopDuel(now, dt);
 
   // fade trail canvas (this creates the glowing trails + motion persistence)
   tctx.globalCompositeOperation = 'destination-out';
