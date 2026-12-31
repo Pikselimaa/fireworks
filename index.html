@@ -612,12 +612,11 @@ function crossetteSplit(p) {
 // Turku Cathedral (Tuomiokirkko) and a New-Year LED building.
 let cityLayers = [];   // pre-rendered offscreen canvases per layer
 let ledBuilding = null;
-let cathedral = null;
 const HORIZON = 0.66;  // fraction of H where rooftops sit (8th-floor vantage)
 
 function buildCity() {
   cityLayers = [];
-  ledBuilding = null; cathedral = null;
+  ledBuilding = null;
 
   // --- far layer: distant hills + faint towers (darkest, slowest parallax) ---
   const far = document.createElement('canvas');
@@ -683,7 +682,6 @@ function buildCity() {
   const cx = Math.min(W*0.20, W - cw - 40);
   const cBase = hy + 4;
   const cTop = cBase - ch;
-  cathedral = { x: cx, y: cTop, w: cw, h: ch };
   mc.fillStyle = '#181c38';
   // plinth down to the same ground line as the other buildings, so the
   // church stands on the street instead of floating above it
@@ -720,10 +718,17 @@ function buildCity() {
   mc.beginPath(); mc.arc(clockX, clockY, clockR, 0, TAU); mc.fill();
   mc.strokeStyle = '#2a2410'; mc.lineWidth = 1.5;
   mc.beginPath(); mc.arc(clockX, clockY, clockR, 0, TAU); mc.stroke();
-  // clock hands (real Helsinki time, drawn each frame in dynamic pass too)
-  mc.strokeStyle = '#1a1608'; mc.lineWidth = 2;
-  mc.beginPath(); mc.moveTo(clockX, clockY); mc.lineTo(clockX, clockY - 8); mc.stroke();
-  mc.beginPath(); mc.moveTo(clockX, clockY); mc.lineTo(clockX + 6, clockY + 2); mc.stroke();
+  mc.strokeStyle = '#897345'; mc.lineWidth = 1;
+  mc.beginPath();
+  for (let hour = 0; hour < 12; hour++) {
+    const angle = hour * TAU / 12;
+    const dx = Math.sin(angle), dy = -Math.cos(angle);
+    const inner = clockR - (hour % 3 === 0 ? 4 : 3);
+    const outer = clockR - 1.5;
+    mc.moveTo(clockX + dx * inner, clockY + dy * inner);
+    mc.lineTo(clockX + dx * outer, clockY + dy * outer);
+  }
+  mc.stroke();
   // tower upper step + octagonal lantern + spire
   mc.fillStyle = '#181c38';
   mc.fillRect(tx - 4, tTop + 52, tw + 8, 10);       // cornice
@@ -847,7 +852,7 @@ function buildCity() {
     }
   }
 
-  cityLayers.push({ canvas: mid, depth: 0.4 });
+  cityLayers.push({ canvas: mid, depth: 0.4, clock: { x: clockX, y: clockY, r: clockR } });
 
   // --- near layer: dark foreground rooftops (fastest parallax) ---
   const near = document.createElement('canvas');
@@ -1240,12 +1245,16 @@ const GODZILLA_NEW_YEAR_PERIOD = 60;
 let godzillaAge = Infinity;
 let godzillaDelay = 0;
 let godzillaNewYearsDay;
+let godzillaRequested = false;
 
 function godzillaVisitAge(t, dt) {
+  const requested = godzillaRequested;
+  godzillaRequested = false;
   const newYearsDay = isNewYearsDay(t);
   if (newYearsDay !== godzillaNewYearsDay) {
     godzillaNewYearsDay = newYearsDay;
     godzillaDelay = newYearsDay ? 0 : rand(180, 480);
+    if (newYearsDay) godzillaAge = Infinity;
   }
 
   const seconds = t.hour * 3600 + t.minute * 60 + t.second + (t.ms % 1000) / 1000;
@@ -1253,7 +1262,7 @@ function godzillaVisitAge(t, dt) {
   if (isNewYearsEve(t)) midnightAge = seconds - 86400 + GODZILLA_MIDNIGHT_LEAD;
   if (newYearsDay) midnightAge = seconds + GODZILLA_MIDNIGHT_LEAD;
 
-  if (midnightAge >= 0 && midnightAge < GODZILLA_NEW_YEAR_PERIOD) {
+  if (midnightAge >= 0 && midnightAge < GODZILLA_EXIT) {
     godzillaAge = Infinity;
     godzillaDelay = 0;
     return midnightAge;
@@ -1261,8 +1270,11 @@ function godzillaVisitAge(t, dt) {
 
   godzillaAge += dt;
   godzillaDelay -= dt;
+  const betweenMidnightVisits = midnightAge >= GODZILLA_EXIT && midnightAge < GODZILLA_NEW_YEAR_PERIOD;
   const beforeMidnightVisit = midnightAge >= -GODZILLA_EXIT && midnightAge < 0;
-  if (godzillaDelay <= 0 && !beforeMidnightVisit) {
+  const startManual = requested && godzillaAge >= GODZILLA_EXIT;
+  const startAutomatic = godzillaDelay <= 0 && !betweenMidnightVisits;
+  if (!beforeMidnightVisit && (startManual || startAutomatic)) {
     godzillaAge = 0;
     godzillaDelay = newYearsDay ? GODZILLA_NEW_YEAR_PERIOD : rand(180, 480);
   }
@@ -1371,6 +1383,33 @@ function drawGodzillaBubble(pose, t) {
 const trailCanvas = document.createElement('canvas');
 const tctx = trailCanvas.getContext('2d');
 
+function drawClockHands(clock, drift, t) {
+  const seconds = t.second + (t.ms % 1000) / 1000;
+  const minutes = t.minute + seconds / 60;
+  const hours = (t.hour % 12) + minutes / 60;
+
+  ctx.save();
+  ctx.translate(clock.x + drift, clock.y);
+  ctx.lineCap = 'round';
+  function hand(turns, reach, width, color) {
+    const angle = turns * TAU;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.sin(angle) * reach, -Math.cos(angle) * reach);
+    ctx.stroke();
+  }
+  hand(hours / 12, clock.r * 0.52, 2.2, '#1a1608');
+  hand(minutes / 60, clock.r * 0.73, 1.5, '#1a1608');
+  hand(seconds / 60, clock.r * 0.83, 0.9, '#8e322d');
+  ctx.fillStyle = '#2a2410';
+  ctx.beginPath();
+  ctx.arc(0, 0, 1.35, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
 function render(now, dt) {
   const t = helsinkiNow();
   const godzilla = godzillaPose(godzillaVisitAge(t, dt));
@@ -1397,6 +1436,7 @@ function render(now, dt) {
   cityLayers.forEach(L => {
     const drift = Math.sin(now*0.00004) * 6 * L.depth;
     ctx.drawImage(L.canvas, drift, 0);
+    if (L.clock) drawClockHands(L.clock, drift, t);
   });
 
   // fade trail canvas (this creates the glowing trails + motion persistence)
@@ -1474,9 +1514,40 @@ function frame(now) {
 }
 
 /* ============================================================ LIFECYCLE === */
+const GODZILLA_SEQUENCE = 'GODZILLA';
+let godzillaPrefix = 0;
+let godzillaKeyTime = 0;
+
+function resetGodzillaSequence() {
+  godzillaPrefix = 0;
+  godzillaRequested = false;
+}
+
+function readGodzillaKey(e) {
+  if (e.repeat || e.key === 'Shift') return;
+  if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) {
+    godzillaPrefix = 0;
+    return;
+  }
+  if (e.timeStamp - godzillaKeyTime > 2000) godzillaPrefix = 0;
+  godzillaKeyTime = e.timeStamp;
+  const key = e.key.toUpperCase();
+  if (key !== GODZILLA_SEQUENCE[godzillaPrefix]) {
+    godzillaPrefix = key === GODZILLA_SEQUENCE[0] ? 1 : 0;
+    return;
+  }
+  godzillaPrefix++;
+  if (godzillaPrefix === GODZILLA_SEQUENCE.length) {
+    godzillaPrefix = 0;
+    if (godzillaAge >= GODZILLA_EXIT) godzillaRequested = true;
+  }
+}
+
+window.addEventListener('blur', resetGodzillaSequence);
 document.addEventListener('visibilitychange', () => {
   running = !document.hidden;
   if (!running) {
+    resetGodzillaSequence();
     // pause all audio
     audioPool.forEach(a => { try { a.pause(); } catch(e){} });
   }
@@ -1484,6 +1555,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('keydown', e => {
   if (composeOpen) { if (e.key === 'Escape') closeCompose(); return; }
+  readGodzillaKey(e);
   if (e.key === 't' || e.key === 'T' || e.key === 'Enter') {
     e.preventDefault();   // don't type the 't' into the freshly focused input
     openCompose();
@@ -1571,6 +1643,7 @@ function cleanMessage(v) {
 function setStatus(text, cls) { msgStatus.textContent = text; msgStatus.className = cls || ''; }
 function openCompose() {
   if (composeOpen) return;
+  resetGodzillaSequence();
   clearTimeout(pressTimer);
   composeOpen = true;
   composeEl.hidden = false;
