@@ -685,6 +685,13 @@ function buildCity() {
   const cTop = cBase - ch;
   cathedral = { x: cx, y: cTop, w: cw, h: ch };
   mc.fillStyle = '#181c38';
+  // plinth down to the same ground line as the other buildings, so the
+  // church stands on the street instead of floating above it
+  const ground = hy + H * 0.05;
+  mc.fillRect(cx - 6, cBase - 2, cw + 12, ground - cBase + 2);
+  mc.fillStyle = '#141830';
+  mc.fillRect(cx - 6, cBase - 2, cw + 12, 3);                // base course
+  mc.fillStyle = '#181c38';
   // nave (long lower body)
   mc.fillRect(cx, cBase - ch*0.42, cw, ch*0.42);
   // pitched nave roof
