@@ -50,7 +50,8 @@ Sound starts after the first user gesture (browser autoplay policy).
   are at the top of the *APARTMENT LIFE* section in `index.html`. The
   cathedral clock, countdown board and midnight wall keep real time.
 - **Easter eggs** share **one cooldown** so the city never gets crowded:
-  after any event ends the town waits a random 3–8 min, then plays one
+  the first event comes 30–90 s after the page opens; after any event ends
+  the town waits a random 2–7 min, then plays one
   random event; only one at a time. Events: Godzilla's random visits,
   rooftop ninja duels, Trogdor (#19), the DeLorean time jump (#20). Typed
   words play as soon as the stage is free: `GODZILLA`, `BURNINATE`,
