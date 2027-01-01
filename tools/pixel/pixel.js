@@ -194,6 +194,29 @@
       return this;
     }
 
+    // ---- regions (select / copy / cut / paste) ---------------------------------
+    // A region is { width, height, rows } in the same one-char-per-pixel form
+    // as frames, so it can be pasted into any frame or sprite with the same keys.
+    copyRegion(x, y, w, h) {
+      const rows = [];
+      for (let yy = y; yy < y + h; yy++) {
+        let row = '';
+        for (let xx = x; xx < x + w; xx++) row += this.get(xx, yy);
+        rows.push(row);
+      }
+      return { width: w, height: h, rows };
+    }
+    clearRegion(x, y, w, h) { return this.fillRect(x, y, w, h, EMPTY); }
+    // Transparent pixels in the region leave what's underneath, unless opaque.
+    pasteRegion(region, x, y, { opaque = false } = {}) {
+      region.rows.forEach((row, yy) => [...row].forEach((k, xx) => {
+        if (k === EMPTY && !opaque) return;
+        if (!(k in this.palette)) throw new Error(`unknown palette key ${JSON.stringify(k)}`);
+        this.set(x + xx, y + yy, k);
+      }));
+      return this;
+    }
+
     // ---- output -------------------------------------------------------------
     // RGBA bytes of one frame (width * height * 4).
     rgba(frame = this.current) {
