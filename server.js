@@ -1,21 +1,22 @@
 "use strict";
-// Fireworks server: static files + a tiny New Year message queue API.
-// Zero dependencies. Queue is persisted to DATA_DIR/messages.json.
+// Fireworks server: static files + the visitor message API.
+// Zero dependencies. Messages live in SQLite (see db.js); moderation is the
+// local-only admin CLI (admin.js), there is no admin HTTP endpoint.
 //
-//   GET  /api/messages?since=<id>  -> { messages: [{ id, text, ts }] }
-//   POST /api/messages { text }    -> 201 { message } | 4xx { error }
+//   GET  /api/messages          -> { messages: [{ id, text, source }] }  (all live ones)
+//   POST /api/messages { text } -> 201 { message } | 4xx { error }
 
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const store = require('./db');
 
 const PORT = +process.env.PORT || 80;
 const ROOT = __dirname;
-const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
-const DATA_FILE = path.join(DATA_DIR, 'messages.json');
+const PURGE_INTERVAL_MS = 10 * 60 * 1000;
 
 const MAX_LEN = 60;
-const MAX_QUEUE = 200;            // oldest messages are dropped
 const IP_COOLDOWN_MS = 60 * 1000; // 1 message / IP / minute
 const GLOBAL_MAX_PER_MIN = 30;    // flood guard across all clients
 
@@ -55,39 +56,20 @@ function isOffensive(text) {
     BLOCKLIST.some(b => w.includes(b)) || WHOLE_WORDS.includes(w));
 }
 
-function validate(raw) {
+// allowLinks: admin-added defaults may name pikselimaa.fi services.
+function validate(raw, { allowLinks = false } = {}) {
   const text = normalizeText(raw);
   if (!text) return { error: 'Message is empty.' };
   if (text.length > MAX_LEN) return { error: `Max ${MAX_LEN} characters.` };
   if (!ALLOWED.test(text)) return { error: 'Only letters A–Ö, digits and basic punctuation.' };
-  if (/https?:|www\.|\.(com|fi|net|org|io)\b/i.test(text)) return { error: 'No links, please.' };
+  if (!allowLinks && /https?:|www\.|\.(com|fi|net|org|io)\b/i.test(text)) return { error: 'No links, please.' };
   if (isOffensive(text)) return { error: 'Keep it friendly, please.' };
   return { text };
 }
 
 // ---------------------------------------------------------------- storage --
-let messages = [];
-let nextId = 1;
-function load() {
-  try {
-    messages = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-    nextId = messages.reduce((m, x) => Math.max(m, x.id), 0) + 1;
-  } catch (e) {
-    if (e.code !== 'ENOENT') console.error('Could not read', DATA_FILE, e.message);
-    messages = [];
-  }
-}
-let saveTimer = null;
-function save() {
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = DATA_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(messages));
-    fs.renameSync(tmp, DATA_FILE);
-  }, 200);
-}
+let db = null;   // opened in main (or injected by tests via attach())
+function attach(database) { db = database; }
 
 // ------------------------------------------------------------ rate limits --
 const lastByIp = new Map();
@@ -113,7 +95,7 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8', '.ogg': 'audio/ogg', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json',
 };
-const PUBLIC = new Set(['/index.html', '/godzilla.png']);
+const PUBLIC = new Set(['/index.html', '/godzilla.png']);   // never db.js/admin.js/data
 const PUBLIC_DIRS = ['/sounds/'];
 
 function sendJson(res, status, body, extra) {
@@ -168,16 +150,13 @@ function handlePost(req, res) {
 
     const v = validate(raw);
     if (v.error) return sendJson(res, 422, { error: v.error });
-    if (messages.slice(-20).some(m => m.text === v.text)) {
+    if (store.recentVisitorTexts(db).includes(v.text)) {
       return sendJson(res, 409, { error: 'That one is already on the signs!' });
     }
 
-    const message = { id: nextId++, text: v.text, ts: now };
-    messages.push(message);
-    if (messages.length > MAX_QUEUE) messages = messages.slice(-MAX_QUEUE);
+    const message = store.addVisitor(db, v.text, now);
     lastByIp.set(ip, now);
     recent.push(now);
-    save();
     sendJson(res, 201, { message });
   });
 }
@@ -186,8 +165,17 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/api/messages') {
     if (req.method === 'GET') {
-      const since = +url.searchParams.get('since') || 0;
-      return sendJson(res, 200, { messages: messages.filter(m => m.id > since).slice(-50) });
+      // Always the full live list, so deletions reach the signs on the next
+      // poll. ETag keeps unchanged polls to a 304.
+      const body = JSON.stringify({ messages: store.listActive(db) });
+      const etag = '"' + crypto.createHash('sha1').update(body).digest('base64url') + '"';
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+        return res.end();
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-cache', ETag: etag });
+      return res.end(body);
     }
     if (req.method === 'POST') return handlePost(req, res);
     return sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, POST' });
@@ -197,14 +185,20 @@ const server = http.createServer((req, res) => {
   serveStatic(req, res, decodeURIComponent(url.pathname));
 });
 
+function purge() {
+  const n = store.purgeExpired(db);
+  if (n) console.log(`purged ${n} expired message(s)`);
+}
+
 if (require.main === module) {
-  load();
-  server.listen(PORT, () => console.log(`fireworks listening on :${PORT}`));
-  const stop = () => { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null;
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(DATA_FILE, JSON.stringify(messages)); } process.exit(0); };
+  attach(store.open());
+  purge();
+  setInterval(purge, PURGE_INTERVAL_MS).unref();
+  server.listen(PORT, () => console.log(
+    `fireworks listening on :${PORT} (db ${store.DB_FILE}, retention ${store.RETENTION_HOURS} h)`));
+  const stop = () => { server.close(); db.close(); process.exit(0); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }
 
-module.exports = { validate, isOffensive, server };
+module.exports = { validate, isOffensive, server, attach, purge };
