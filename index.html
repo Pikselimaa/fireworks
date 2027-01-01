@@ -1973,12 +1973,15 @@ function drawRooftopDuel(now, dt) {
 /* ========================================================= EVENT DIRECTOR == */
 // The easter eggs (Godzilla's random visits, ninja duels, Trogdor, ...) share
 // one cooldown so the city never gets crowded: after any event ends the town
-// waits a random 3-8 min, then plays one random event. Only one at a time.
+// waits a random 2-7 min, then plays one random event. Only one at a time.
+// The first event comes 30-90 s after the page opens, so short visits and
+// reloads still get one.
 // Typed words (GODZILLA, BURNINATE) play as soon as the stage is free.
 // Godzilla's Helsinki-midnight crossing stays scheduled at 00:00.
-const EVENT_COOLDOWN = () => rand(180, 480);
+const EVENT_COOLDOWN = () => rand(120, 420);
+const FIRST_EVENT_DELAY = () => rand(30, 90);
 const stageEvents = {};       // name -> { start(requested) -> bool, active() -> bool }
-const eggs = { onStage: null, cooldown: EVENT_COOLDOWN(), requests: [] };
+const eggs = { onStage: null, cooldown: FIRST_EVENT_DELAY(), requests: [] };
 function registerEvent(name, start, active) { stageEvents[name] = { start, active }; }
 function requestEvent(name) { if (!eggs.requests.includes(name)) eggs.requests.push(name); }
 function updateDirector(dt) {
