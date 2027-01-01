@@ -36,6 +36,10 @@
   #snd{position:fixed;right:70px;bottom:14px;width:46px;height:46px;border-radius:50%;
        border:2px solid #5a6aa8;background:#0a0d20cc;font:20px/1 sans-serif;display:none;cursor:pointer;}
   @media (pointer:coarse){ #snd{display:block;} }
+  #tilt{position:fixed;right:126px;bottom:14px;width:46px;height:46px;border-radius:50%;
+       border:2px solid #5a6aa8;background:#0a0d20cc;font:20px/1 sans-serif;cursor:pointer;opacity:.6;}
+  #tilt.on{border-color:#00e436;box-shadow:0 0 10px #00e43666;opacity:1;}
+  #tilt[hidden]{display:none;}
   #hud-count{position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:4px 10px;
        background:#0a0300dd;border:1px solid #ff5a1f88;border-radius:4px;color:#ff5a1f;
        font:13px monospace;letter-spacing:1px;text-shadow:0 0 6px #ff3c00;pointer-events:none;white-space:nowrap;}
@@ -64,7 +68,7 @@
   #status.err{color:#ff6b6b;} #status.ok{color:#00e436;}
   #compose .row > span:last-child{white-space:nowrap;}
   #hint .touch{display:none;}
-  @media (pointer:coarse){ #hint .desk{display:none;} #hint .touch{display:inline;} #hint{right:126px;} }
+  @media (pointer:coarse){ #hint .desk{display:none;} #hint .touch{display:inline;} #hint{right:182px;} }
   #compose button{background:#1b1f3a;color:#ffb066;border:1px solid #ff5a1f88;padding:8px 14px;
        font:13px monospace;border-radius:3px;cursor:pointer;}
   #compose button#send{background:#ff5a1f;color:#0a0300;border-color:#ff5a1f;}
@@ -74,9 +78,10 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hint"><span class="touch">tap = launch &nbsp;·&nbsp; drag = look around &nbsp;·&nbsp; long-press or <b>&#9998;</b> = write to the city signs</span><span class="desk">click = launch &nbsp;·&nbsp; <b>M</b> = sound on/off &nbsp;·&nbsp; <b>F</b> = fullscreen &nbsp;·&nbsp; <b>+/-</b> = intensity &nbsp;·&nbsp; <b>T</b> / long-press = write to the city signs</span></div>
+<div id="hint"><span class="touch">tap = launch &nbsp;·&nbsp; drag or tilt = look around &nbsp;·&nbsp; long-press or <b>&#9998;</b> = write to the city signs</span><span class="desk">click = launch &nbsp;·&nbsp; <b>M</b> = sound on/off &nbsp;·&nbsp; <b>F</b> = fullscreen &nbsp;·&nbsp; <b>+/-</b> = intensity &nbsp;·&nbsp; <b>T</b> / long-press = write to the city signs</span></div>
 <div id="hud-count" hidden></div>
 <div id="swipe-hint">&#9664; swipe to explore the town &#9654;</div>
+<button id="tilt" hidden aria-label="Tilt to look around">&#128241;</button>
 <button id="snd" title="Sound on/off" aria-label="Sound on/off"></button>
 <div id="toast" role="status" aria-live="polite"></div>
 <button id="pen" title="Write to the city signs" aria-label="Write to the city signs">&#9998;</button>
@@ -101,23 +106,31 @@ const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d', { alpha: false });
 
 let W = 0, H = 0, DPR = 1;
-// Narrow screens (phones) get a town wider than the viewport and a camera
-// that pans across it; WW is the scene ("world") width, camX its scroll.
-const PAN_BREAKPOINT = 900, PAN_SCENE_WIDTH = 1000;
-let WW = 0, camX = 0, camTarget = 0, camVel = 0;
-const pannable = () => WW > W;
-function clampCam(x) { return Math.max(0, Math.min(WW - W, x)); }
+// Narrow screens (phones) get a town wider and taller than the viewport and
+// a camera that pans across it; WW x WH is the scene ("world") size and
+// camX/camY the scroll. Desktop: WW = W, WH = H, camera stays at 0,0.
+const PAN_BREAKPOINT = 900, PAN_SCENE_WIDTH = 1000, PAN_MIN_HEIGHT = 700;
+let WW = 0, WH = 0, camX = 0, camY = 0;
+const camAxis = () => ({ pos: 0, target: 0, vel: 0, max: 0 });
+const cam = { x: camAxis(), y: camAxis() };
+const pannable = () => WW > W || WH > H;
+const clampAxis = (a, v) => Math.max(0, Math.min(a.max, v));
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
-  WW = W < PAN_BREAKPOINT ? PAN_SCENE_WIDTH : W;
+  const narrow = W < PAN_BREAKPOINT;
+  WW = narrow ? PAN_SCENE_WIDTH : W;
+  WH = narrow ? Math.max(Math.round(H * 1.25), PAN_MIN_HEIGHT) : H;
   canvas.width = Math.floor(W * DPR);
   canvas.height = Math.floor(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   buildCity();
-  // start on the LED countdown building
-  camX = camTarget = clampCam(ledBuilding.x + ledBuilding.w / 2 - W / 2);
-  camVel = 0;
+  cam.x.max = WW - W; cam.y.max = WH - H;
+  // start on the LED countdown building, halfway down the extra height
+  cam.x.pos = cam.x.target = clampAxis(cam.x, ledBuilding.x + ledBuilding.w / 2 - W / 2);
+  cam.y.pos = cam.y.target = Math.round(cam.y.max / 2);
+  cam.x.vel = cam.y.vel = 0;
+  camX = cam.x.pos; camY = cam.y.pos;
 }
 window.addEventListener('resize', resize);
 
@@ -378,7 +391,7 @@ function burst(x, y, pattern, pal, size, opts) {
   opts = opts || {};
   const baseR = (60 + rand(0, 40)) * size;   // burst radius in px
   const n = opts.count || 0;
-  const far = y < H * 0.28;                   // higher = farther/quieter
+  const far = y < WH * 0.28;                   // higher = farther/quieter
   const distVol = far ? 0.35 : 0.8;
 
   switch (pattern) {
@@ -613,7 +626,7 @@ function launchFan(x, y) {
     const spread = (i/(count-1) - 0.5); // -0.5..0.5
     const ang = -Math.PI/2 + spread * 1.5;
     const spd = rand(9.5, 12.5);
-    const ty = y - rand(H*0.30, H*0.5);
+    const ty = y - rand(WH*0.30, WH*0.5);
     setTimeout(() => {
       spawnRocket({
         x, y, vx: Math.cos(ang)*spd*0.55, vy: Math.sin(ang)*spd,
@@ -711,9 +724,9 @@ function buildCity() {
 
   // --- far layer: distant hills + faint towers (darkest, slowest parallax) ---
   const far = document.createElement('canvas');
-  far.width = WW; far.height = H;
+  far.width = WW; far.height = WH;
   const fc = far.getContext('2d');
-  const hy = H * HORIZON;
+  const hy = WH * HORIZON;
   fc.fillStyle = '#0b0e22';
   fc.beginPath(); fc.moveTo(0, hy);
   let x = 0;
@@ -722,12 +735,12 @@ function buildCity() {
     fc.lineTo(x, hy - bh); fc.lineTo(x + bw, hy - bh);
     x += bw;
   }
-  fc.lineTo(WW, hy); fc.lineTo(WW, H); fc.lineTo(0, H); fc.closePath(); fc.fill();
+  fc.lineTo(WW, hy); fc.lineTo(WW, WH); fc.lineTo(0, WH); fc.closePath(); fc.fill();
   cityLayers.push({ canvas: far, depth: 0.15 });
 
   // --- mid layer: regular apartment blocks w/ windows + cathedral + LED ---
   const mid = document.createElement('canvas');
-  mid.width = WW; mid.height = H;
+  mid.width = WW; mid.height = WH;
   const mc = mid.getContext('2d');
   const buildings = [];
   x = -20;
@@ -740,7 +753,7 @@ function buildCity() {
   // draw silhouettes
   buildings.forEach(b => {
     mc.fillStyle = '#131730';
-    mc.fillRect(b.x, b.top, b.w, b.h + H*0.05);
+    mc.fillRect(b.x, b.top, b.w, b.h + WH*0.05);
     // roof trim
     mc.fillStyle = '#1b2142';
     mc.fillRect(b.x - 2, b.top - 4, b.w + 4, 5);
@@ -776,7 +789,7 @@ function buildCity() {
   mc.fillStyle = '#181c38';
   // plinth down to the same ground line as the other buildings, so the
   // church stands on the street instead of floating above it
-  const ground = hy + H * 0.05;
+  const ground = hy + WH * 0.05;
   mc.fillRect(cx - 6, cBase - 2, cw + 12, ground - cBase + 2);
   mc.fillStyle = '#141830';
   mc.fillRect(cx - 6, cBase - 2, cw + 12, 3);                // base course
@@ -947,9 +960,9 @@ function buildCity() {
 
   // --- near layer: dark foreground rooftops (fastest parallax) ---
   const near = document.createElement('canvas');
-  near.width = WW; near.height = H;
+  near.width = WW; near.height = WH;
   const nc = near.getContext('2d');
-  const ny = H * 0.86;
+  const ny = WH * 0.86;
   const nearDepth = 0.7;
   nc.fillStyle = nearFacade;
   apartmentWindows = [];
@@ -962,7 +975,7 @@ function buildCity() {
   let nx = -30;
   while (nx < WW + 30) {
     const bw = rand(80, 200), bh = rand(40, 90);
-    nc.fillRect(nx, ny - bh, bw, H);
+    nc.fillRect(nx, ny - bh, bw, WH);
     const left = Math.max(5, nx), right = Math.min(WW - 5, nx + bw);
     if (right - left >= 68) ninjaRoofs.push({ left, right, y: ny - bh, depth: nearDepth });
     // chimneys / antennas
@@ -975,14 +988,14 @@ function buildCity() {
     // Keep facade lighting on the cached layer.
     const cols = Math.max(2, Math.floor((bw - 24) / 28));
     const colWidth = (bw - 24) / cols;
-    for (let wy = Math.round(ny - bh + 18); wy + 15 < H; wy += 33) {
+    for (let wy = Math.round(ny - bh + 18); wy + 15 < WH; wy += 33) {
       for (let col = 0; col < cols; col++) {
         const wx = Math.round(nx + 12 + (col + 0.5) * colWidth - 7);
         const lit = chance(apartmentLightTarget);
         const room = { x: wx, y: wy, lit, tint: lit ? pick(nearWindowWarm) : null, readyAt: 0 };
         drawApartmentWindow(nc, room, lit ? 1 : 0);
         // Keep the entire repaint patch on screen throughout the parallax drift.
-        if (wx - 2 >= driftMargin && wx + 16 <= WW - driftMargin && wy - 2 >= 0 && wy + 17 <= H) {
+        if (wx - 2 >= driftMargin && wx + 16 <= WW - driftMargin && wy - 2 >= 0 && wy + 17 <= WH) {
           apartmentWindows.push(room);
           if (lit) apartmentLitCount++;
         }
@@ -1161,8 +1174,8 @@ function director(now) {
     if (now >= nextLaunchAt) {
       const n = randInt(3, 6);
       for (let i = 0; i < n; i++) launchRandomRocket(true);
-      if (chance(0.25)) launchFan(sceneX(0.1, 0.9), H*0.82);
-      if (chance(0.2)) burst(sceneX(0.1, 0.9), H*0.8, 'mine', palette(), rand(0.9,1.3));
+      if (chance(0.25)) launchFan(sceneX(0.1, 0.9), WH*0.82);
+      if (chance(0.2)) burst(sceneX(0.1, 0.9), WH*0.8, 'mine', palette(), rand(0.9,1.3));
       nextLaunchAt = now + rand(120, 320);
     }
     return;
@@ -1181,9 +1194,9 @@ function director(now) {
     const gap = 60000 / Math.max(2, rocketsPerMin);
     launchRandomRocket(false);
     if (surging && chance(0.3)) launchRandomRocket(false);
-    if (chance(0.06 * base)) launchFan(sceneX(0.12, 0.88), H*0.82);
+    if (chance(0.06 * base)) launchFan(sceneX(0.12, 0.88), WH*0.82);
     if (chance(0.05 * base)) {
-      burst(sceneX(0.1, 0.9), H*0.8, 'mine', palette(), rand(0.8,1.1));
+      burst(sceneX(0.1, 0.9), WH*0.8, 'mine', palette(), rand(0.8,1.1));
     }
     nextLaunchAt = now + gap * rand(0.6, 1.4);
   }
@@ -1200,8 +1213,8 @@ function sceneX(a, b) {
 }
 function launchRandomRocket(midnight) {
   const x = sceneX(0.08, 0.92);
-  const y = H*0.82 + rand(-8, 8);           // from rooftops/street below
-  const targetY = midnight ? rand(H*0.10, H*0.42) : rand(H*0.14, H*0.46);
+  const y = WH*0.82 + rand(-8, 8);           // from rooftops/street below
+  const targetY = midnight ? rand(WH*0.10, WH*0.42) : rand(WH*0.14, WH*0.46);
   const dx = rand(-1, 1) * (midnight ? 1.6 : 1.0);
   // solve rough upward velocity to reach targetY with gravity
   const g = 0.12;
@@ -1266,7 +1279,7 @@ function update(dt, now) {
         life:0, maxLife:rand(0.4,0.9), size:rand(1,2),
         color:'#ffe9a8', grav:0.05, drag:0.96, trail:3, kind:0, flicker:0.5 });
     }
-    if (p.y > H + 30) killParticle(p);
+    if (p.y > WH + 30) killParticle(p);
   }
 }
 
@@ -1418,12 +1431,12 @@ function godzillaVisitAge(t, dt) {
 function godzillaPose(age) {
   if (!godzillaLayers || age >= GODZILLA_EXIT) return null;
 
-  const roofTop = H * HORIZON - 214;
+  const roofTop = WH * HORIZON - 214;
   const shortSky = roofTop < 55;
-  const scale = Math.min(W / 1020, H / (shortSky ? 2450 : 1750));
-  const dotScale = Math.min(W / 145, H / 185);
-  const portraitDot = Math.floor(Math.min(W / 120, H / 185));
-  const dot = W < H
+  const scale = Math.min(W / 1020, WH / (shortSky ? 2450 : 1750));
+  const dotScale = Math.min(W / 145, WH / 185);
+  const portraitDot = Math.floor(Math.min(W / 120, WH / 185));
+  const dot = W < WH
     ? Math.max(W >= 300 ? 2 : 1, portraitDot)
     : shortSky ? 1 : Math.max(1, Math.round(dotScale));
   const center = W / 2 - GODZILLA_ANCHOR_X * scale;
@@ -1442,11 +1455,11 @@ function godzillaPose(age) {
   const breath = Math.sin(age * 2.5) * (1 - stride) * 3 * scale;
 
   const bubbleFitsBeside = W / 2 + (GODZILLA_MOUTH_X - GODZILLA_ANCHOR_X) * scale + 92 * dot <= W;
-  const bubbleMargin = shortSky ? 4 : Math.round(H * 0.035);
+  const bubbleMargin = shortSky ? 4 : Math.round(WH * 0.035);
   const topMargin = bubbleFitsBeside
     ? bubbleMargin + 38 * dot - GODZILLA_MOUTH_Y * scale
     : 44 * dot + 14;
-  const skylineY = Math.min(H * 0.17, H * HORIZON - 150 - 600 * scale);
+  const skylineY = Math.min(WH * 0.17, WH * HORIZON - 150 - 600 * scale);
   const y = Math.max(topMargin, skylineY, 1) + bob + breath;
   const talk = age >= GODZILLA_HELLO && age < GODZILLA_GOODBYE;
   const greeting = age - GODZILLA_HELLO;
@@ -1791,13 +1804,13 @@ function drawRooftopDuel(now, dt) {
 const trailCanvas = document.createElement('canvas');
 const tctx = trailCanvas.getContext('2d');
 
-function drawClockHands(clock, drift, t) {
+function drawClockHands(clock, drift, t, dy = 0) {
   const seconds = t.second + (t.ms % 1000) / 1000;
   const minutes = t.minute + seconds / 60;
   const hours = (t.hour % 12) + minutes / 60;
 
   ctx.save();
-  ctx.translate(clock.x + drift, clock.y);
+  ctx.translate(clock.x + drift, clock.y + dy);
   ctx.lineCap = 'round';
   function hand(turns, reach, width, color) {
     const angle = turns * TAU;
@@ -1838,26 +1851,29 @@ function render(now, dt) {
   }
   ctx.globalAlpha = 1;
 
-  if (godzilla) drawGodzilla(godzilla);
+  // Godzilla is screen-fixed sideways (a distant giant) but follows the
+  // camera vertically so he stays behind the skyline
+  const camXr = Math.round(camX), camYr = Math.round(camY);
+  if (godzilla) { ctx.save(); ctx.translate(0, -camYr); drawGodzilla(godzilla); ctx.restore(); }
 
   // parallax city layers (gentle drift based on time -> subtle life); the
   // far hills pan at half speed, everything else moves with the camera
-  const cam = Math.round(camX);
   cityLayers.forEach(L => {
     const drift = Math.sin(now*0.00004) * 6 * L.depth;
-    const off = L.depth < 0.3 ? -Math.round(cam * 0.5) : -cam;
-    ctx.drawImage(L.canvas, drift + off, 0);
-    if (L.clock) drawClockHands(L.clock, drift + off, t);
+    const k = L.depth < 0.3 ? 0.5 : 1;
+    const offX = -Math.round(camXr * k), offY = -Math.round(camYr * k);
+    ctx.drawImage(L.canvas, drift + offX, offY);
+    if (L.clock) drawClockHands(L.clock, drift + offX, t, offY);
   });
 
   ctx.save();
-  ctx.translate(-cam, 0);     // world space: rooftops, fireworks, signs
+  ctx.translate(-camXr, -camYr);   // world space: rooftops, fireworks, signs
   if (!godzilla || ninjaDuel) drawRooftopDuel(now, dt);
 
   // fade trail canvas (this creates the glowing trails + motion persistence)
   tctx.globalCompositeOperation = 'destination-out';
   tctx.fillStyle = 'rgba(0,0,0,0.18)';
-  tctx.fillRect(0, 0, WW, H);
+  tctx.fillRect(0, 0, WW, WH);
   tctx.globalCompositeOperation = 'lighter';
 
   // draw particles into trail canvas (additive)
@@ -1908,7 +1924,9 @@ function render(now, dt) {
   updateHud(t);
   if (composeOpen) drawPreview(now);
 
-  if (godzilla?.talk) drawGodzillaBubble(godzilla, t);
+  if (godzilla?.talk) {
+    ctx.save(); ctx.translate(0, -camYr); drawGodzillaBubble(godzilla, t); ctx.restore();
+  }
 
   // midnight flash overlay: subtle full-screen glow at the turn
   if (midnightMode(t)) {
@@ -1988,9 +2006,9 @@ window.addEventListener('keydown', e => {
   if (e.key === '-') { intensityBias = Math.max(0.2, intensityBias/1.3); toastIntensity(); }
 });
 function launchAt(x, clickY) {
-  // launch a rocket from below toward the tapped height (x in world space)
-  const targetY = Math.min(clickY, H*0.5);
-  const y = H*0.82;
+  // launch a rocket from below toward the tapped point (world space)
+  const targetY = Math.min(clickY, WH*0.5);
+  const y = WH*0.82;
   const g = 0.12, dy = Math.max(60, y - targetY);
   const vy = -Math.sqrt(2*g*dy);
   spawnRocket({ x, y, vx: rand(-0.6,0.6), vy, targetY,
@@ -2007,30 +2025,35 @@ let gesture = null, pressTimer = 0;
 canvas.addEventListener('pointerdown', e => {
   unlockAudio();
   if (gesture) return;                       // ignore extra fingers
-  gesture = { id: e.pointerId, x0: e.clientX, y0: e.clientY, cam0: camTarget,
-    lastX: e.clientX, lastT: performance.now(), vel: 0, dragging: false, longPress: false };
-  camVel = 0;
+  gesture = { id: e.pointerId, x0: e.clientX, y0: e.clientY,
+    camX0: cam.x.target, camY0: cam.y.target, lastX: e.clientX, lastY: e.clientY,
+    lastT: performance.now(), vx: 0, vy: 0, dragging: false, longPress: false };
+  cam.x.vel = cam.y.vel = 0;
   canvas.setPointerCapture?.(e.pointerId);
   clearTimeout(pressTimer);
   pressTimer = setTimeout(() => {
     if (gesture && !gesture.dragging) { gesture.longPress = true; openCompose(); }
   }, 600);
 });
+// follow the finger, with rubber-band resistance past the scene edges
+function rubber(a, raw) {
+  return raw < 0 ? raw * 0.35 : raw > a.max ? a.max + (raw - a.max) * 0.35 : raw;
+}
 canvas.addEventListener('pointermove', e => {
   if (!gesture || e.pointerId !== gesture.id) return;
-  const dx = e.clientX - gesture.x0;
-  if (!gesture.dragging && Math.hypot(dx, e.clientY - gesture.y0) > TAP_SLOP) {
+  const dx = e.clientX - gesture.x0, dy = e.clientY - gesture.y0;
+  if (!gesture.dragging && Math.hypot(dx, dy) > TAP_SLOP) {
     gesture.dragging = true;
     clearTimeout(pressTimer);
     hideSwipeHint();
   }
   if (!gesture.dragging || !pannable()) return;
-  // follow the finger, with rubber-band resistance past the scene edges
-  const raw = gesture.cam0 - dx, max = WW - W;
-  camTarget = raw < 0 ? raw * 0.35 : raw > max ? max + (raw - max) * 0.35 : raw;
+  cam.x.target = rubber(cam.x, gesture.camX0 - dx);
+  cam.y.target = rubber(cam.y, gesture.camY0 - dy);
   const nowT = performance.now(), dtMove = Math.max(1, nowT - gesture.lastT);
-  gesture.vel = 0.8 * (-(e.clientX - gesture.lastX) / dtMove * 1000) + 0.2 * gesture.vel;
-  gesture.lastX = e.clientX; gesture.lastT = nowT;
+  gesture.vx = 0.8 * (-(e.clientX - gesture.lastX) / dtMove * 1000) + 0.2 * gesture.vx;
+  gesture.vy = 0.8 * (-(e.clientY - gesture.lastY) / dtMove * 1000) + 0.2 * gesture.vy;
+  gesture.lastX = e.clientX; gesture.lastY = e.clientY; gesture.lastT = nowT;
 });
 canvas.addEventListener('pointerup', e => {
   if (!gesture || e.pointerId !== gesture.id) return;
@@ -2038,32 +2061,158 @@ canvas.addEventListener('pointerup', e => {
   clearTimeout(pressTimer);
   if (gesture.dragging) {
     // inertia only if the finger was still moving when lifted
-    if (performance.now() - gesture.lastT < 80) camVel = gesture.vel;
+    if (performance.now() - gesture.lastT < 80) { cam.x.vel = gesture.vx; cam.y.vel = gesture.vy; }
+    tilt.recalibrate = true;                 // the pose after a drag is the new neutral
   } else if (!gesture.longPress) {
-    launchAt(e.clientX + camX, e.clientY);
+    launchAt(e.clientX + camX, e.clientY + camY);
   }
   gesture = null;
 });
 canvas.addEventListener('pointercancel', () => { clearTimeout(pressTimer); gesture = null; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
-// Eases camX toward camTarget; glides on after a fling and springs back
-// inside the scene edges.
-function updateCamera(dt) {
-  if (!pannable()) { camX = camTarget = 0; camVel = 0; return; }
-  if (!gesture || !gesture.dragging) {
-    camTarget += camVel * dt;
-    camVel *= Math.pow(0.03, dt);               // friction
-    if (Math.abs(camVel) < 5) camVel = 0;
-    const inside = clampCam(camTarget);
-    if (inside !== camTarget) {                 // spring back from overscroll
-      camVel = 0;
-      camTarget += (inside - camTarget) * Math.min(1, dt * 10);
-      if (Math.abs(inside - camTarget) < 0.5) camTarget = inside;
+// Eases each camera axis toward its target; glides on after a fling, follows
+// device tilt when no drag is active, and springs back inside the edges.
+function updateAxis(a, tiltVel, dt, dragging) {
+  if (!dragging) {
+    a.target += (a.vel + tiltVel) * dt;
+    a.vel *= Math.pow(0.03, dt);               // friction
+    if (Math.abs(a.vel) < 5) a.vel = 0;
+    const inside = clampAxis(a, a.target);
+    if (inside !== a.target) {
+      a.vel = 0;
+      // tilt presses against the edge: stop there; after a drag: spring back
+      if (tiltVel) a.target = inside;
+      else {
+        a.target += (inside - a.target) * Math.min(1, dt * 10);
+        if (Math.abs(inside - a.target) < 0.5) a.target = inside;
+      }
     }
   }
-  camX += (camTarget - camX) * Math.min(1, dt * 14);
+  a.pos += (a.target - a.pos) * Math.min(1, dt * 14);
 }
+function updateCamera(dt) {
+  if (!pannable()) {
+    for (const a of [cam.x, cam.y]) a.pos = a.target = a.vel = 0;
+  } else {
+    const dragging = !!(gesture && gesture.dragging);
+    updateAxis(cam.x, dragging ? 0 : tilt.vx, dt, dragging);
+    updateAxis(cam.y, dragging ? 0 : tilt.vy, dt, dragging);
+  }
+  camX = cam.x.pos; camY = cam.y.pos;
+}
+
+/* ------------------------------------------------------------ tilt-to-pan -- */
+// Phones only (touch + pannable): device tilt pans the camera like looking
+// through a window. Tilt sets a pan *speed* relative to a neutral pose
+// (captured when tilt starts and after each drag), with a dead-zone and a cap.
+// iOS needs DeviceOrientationEvent.requestPermission() from a tap on the
+// tilt button; without motion events everything stays drag-only.
+const TILT_DEAD_ZONE = 4;      // degrees
+const TILT_GAIN = 28;          // px/s per degree beyond the dead-zone
+const TILT_MAX_SPEED = 650;    // px/s
+const tilt = { supported: false, enabled: false, listening: false, needsPermission: false,
+  neutral: null, recalibrate: false, vx: 0, vy: 0, gotEvent: false };
+const tiltBtn = document.getElementById('tilt');
+const isPhone = () => pannable() && matchMedia('(pointer: coarse)').matches;
+
+function screenAngle() {
+  return (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+}
+// (gamma, beta) -> screen-aligned (x, y) tilt, whatever way the phone is turned
+function tiltXY(e) {
+  const g = e.gamma, b = e.beta;
+  switch ((screenAngle() + 360) % 360) {
+    case 90:  return [b, -g];
+    case 180: return [-g, -b];
+    case 270: return [-b, g];
+    default:  return [g, b];
+  }
+}
+function tiltSpeed(dev) {
+  const d = Math.max(-45, Math.min(45, dev));
+  const over = Math.abs(d) - TILT_DEAD_ZONE;
+  return over > 0 ? Math.sign(d) * Math.min(TILT_MAX_SPEED, over * TILT_GAIN) : 0;
+}
+function onOrientation(e) {
+  if (e.beta == null || e.gamma == null) return;   // desktop browsers send nulls
+  tilt.gotEvent = true;
+  const [x, y] = tiltXY(e);
+  if (!tilt.neutral || tilt.recalibrate) { tilt.neutral = [x, y]; tilt.recalibrate = false; }
+  tilt.vx = tiltSpeed(x - tilt.neutral[0]);
+  tilt.vy = tiltSpeed(y - tilt.neutral[1]);
+}
+function listenTilt(on) {
+  on = on && tilt.enabled && !document.hidden && isPhone();
+  if (on === tilt.listening) return;
+  tilt.listening = on;
+  if (on) {
+    tilt.neutral = null;
+    window.addEventListener('deviceorientation', onOrientation);
+  } else {
+    window.removeEventListener('deviceorientation', onOrientation);
+    tilt.vx = tilt.vy = 0;
+  }
+}
+function setTilt(on) {
+  tilt.enabled = on;
+  listenTilt(on);
+  syncTiltBtn();
+  if (on) {
+    // no usable events after a moment (no sensor / blocked): drag-only
+    tilt.gotEvent = false;
+    setTimeout(() => {
+      if (tilt.enabled && tilt.listening && !tilt.gotEvent) {
+        setTilt(false); tilt.supported = false; syncTiltBtn();
+      }
+    }, 1500);
+  }
+}
+function syncTiltBtn() {
+  tiltBtn.hidden = !(tilt.supported && isPhone());
+  tiltBtn.classList.toggle('on', tilt.enabled);
+  tiltBtn.title = tilt.enabled ? 'Tilt to look around: on' : 'Tilt to look around: off';
+}
+tiltBtn.addEventListener('click', async () => {
+  if (tilt.enabled) { setTilt(false); showToast('TILT OFF'); return; }
+  if (tilt.needsPermission) {
+    try {
+      const state = await DeviceOrientationEvent.requestPermission();
+      if (state !== 'granted') {
+        tilt.supported = false; syncTiltBtn();
+        showToast('TILT NOT ALLOWED · DRAG TO LOOK AROUND');
+        return;
+      }
+      tilt.needsPermission = false;
+    } catch (err) {
+      tilt.supported = false; syncTiltBtn();
+      return;
+    }
+  }
+  setTilt(true);
+  showToast('TILT ON · TILT TO LOOK AROUND');
+});
+async function initTilt() {
+  if (!('DeviceOrientationEvent' in window) || !isPhone()) { syncTiltBtn(); return; }
+  tilt.supported = true;
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+    // Chrome grants this without a prompt; iOS rejects it outside a tap
+    // (no dialog), so there the tilt button asks instead.
+    try {
+      if (await DeviceOrientationEvent.requestPermission() === 'granted') return setTilt(true);
+    } catch (e) { /* needs a user gesture */ }
+    tilt.needsPermission = true;
+    syncTiltBtn();
+    return;
+  }
+  setTilt(true);                                // on by default, the button turns it off
+}
+document.addEventListener('visibilitychange', () => listenTilt(!document.hidden));
+window.addEventListener('resize', () => {
+  tilt.recalibrate = true;                      // rotated: new neutral pose
+  if (!tilt.supported && !tilt.listening) return;
+  listenTilt(true); syncTiltBtn();
+});
 
 // HUD: countdown chip while the countdown board is panned out of view,
 // a one-time swipe hint and a sound toggle on touch screens.
@@ -2074,7 +2223,8 @@ let hudText = '';
 function updateHud(t) {
   const main = boards[0];
   const offscreen = main && pannable() &&
-    (main.x + main.w < camX + 8 || main.x > camX + W - 8);
+    (main.x + main.w < camX + 8 || main.x > camX + W - 8 ||
+     main.y + main.h < camY + 8 || main.y > camY + H - 8);
   const text = offscreen && isNewYearsEve(t) ? countdownText(t) + ' TO NEW YEAR' : '';
   if (text !== hudText) {
     hudText = text;
@@ -2240,10 +2390,11 @@ document.getElementById('pen').addEventListener('click', openCompose);
 /* ----------------------------------------------------------------- boot --- */
 initAudio();
 resize();
-trailCanvas.width = WW; trailCanvas.height = H;
-window.addEventListener('resize', () => { trailCanvas.width = WW; trailCanvas.height = H; });
+trailCanvas.width = WW; trailCanvas.height = WH;
+window.addEventListener('resize', () => { trailCanvas.width = WW; trailCanvas.height = WH; });
 requestAnimationFrame(frame);
 pollMessages();
+initTilt();
 </script>
 </body>
 </html>
