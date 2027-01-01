@@ -49,6 +49,12 @@ Sound starts after the first user gesture (browser autoplay policy).
   switch per second citywide, no light shorter than 10 s). Tuning constants
   are at the top of the *APARTMENT LIFE* section in `index.html`. The
   cathedral clock, countdown board and midnight wall keep real time.
+- **Easter eggs** share **one cooldown** so the city never gets crowded:
+  after any event ends the town waits a random 3–8 min, then plays one
+  random event; only one at a time. Events: Godzilla's random visits,
+  rooftop ninja duels, Trogdor (#19). Typed words play as soon as the stage
+  is free: `GODZILLA`, `BURNINATE`. Godzilla's Helsinki-midnight crossing
+  stays scheduled at 00:00.
 - **14 classic firework patterns**, all procedurally varied (burst radius,
   gravity, drag, palette, flicker, trail length, star count):
   peony, chrysanthemum, willow, palm, crossette, ring,
