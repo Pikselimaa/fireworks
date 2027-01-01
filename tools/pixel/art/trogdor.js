@@ -1,33 +1,30 @@
 #!/usr/bin/env node
 "use strict";
-// One-off script that drew the Trogdor art (#19, redrawn at 128x112 and shown
-// 1:1). sprites/trogdor.json is the source of truth; edit it in
-// tools/pixel/editor.html instead of re-running this over hand edits.
-//
-// Drawn the classic way: start with an S (a slightly different kind of S),
-// consummate V's for the spikes, tail ridges and teeth, a beefy arm in skin
-// colour, purple bat wings, black stick legs, and the eyes floating above the
-// head: friendly, until the angry V eyebrow goes on.
+// One-off script that drew the Trogdor art (#19), after Ville's crayon concept
+// drawing: a tall S, a crocodile snout with V teeth, two dot eyes floating
+// above the snout with a check-mark V eyebrow, holly-leaf purple wings, a
+// lumpy beefy arm hanging from the back, v scales on the chest, three tail
+// ridges and black stick legs with L feet. Crayon hatching, black outlines:
+// a gifted kid's drawing. sprites/trogdor.json is the source of truth; edit
+// it in tools/pixel/editor.html instead of re-running this over hand edits.
 const fs = require('fs');
 const path = require('path');
 const PixelSprite = require('../pixel');
 
-const W = 128, H = 112;
+const W = 74, H = 120;
 const t = new PixelSprite({
-  name: 'trogdor', width: W, height: H, anchor: [69, 111],
+  name: 'trogdor', width: W, height: H, anchor: [29, 119],
   palette: {
-    k: '#0b1408',                               // outline, stick legs, eyebrow
-    g: '#3f9a2c', G: '#7dd04f', d: '#2a6a1c',   // dragon green, highlight, shade
-    S: '#f3ecd2',                               // teeth
-    a: '#e8ac84', A: '#c0825c', n: '#f8d2b4', N: '#9c6446',   // arm: skin, shade, light, deep shade
-    p: '#7b3fb5', P: '#a970e0', q: '#4b2277',   // wings: membrane, light, bones
-    w: '#ffffff', e: '#101010',
-    x: '#56664f',                               // faint rim so black parts read on the night sky
-    r: '#8e1616', f: '#ff8a1f', F: '#ffe14d',
+    k: '#111111',                               // crayon outline, legs, eyes
+    x: '#5a5a5a',                               // faint rim so black lines read on the night sky
+    g: '#4fae4a', h: '#7ccf6e', G: '#3d8f3a',   // green crayon: fill, light streaks, dark streaks
+    S: '#f6f1e2',                               // teeth
+    a: '#dc9a58', A: '#b9783c', n: '#f0bb80',   // arm: orange-tan crayon, shade, light
+    p: '#6c3f9e', q: '#3f2166', P: '#8b5cc0',   // wings: purple, hatch, light
+    r: '#7a1010', f: '#ff8a1f', F: '#ffe14d',
   },
 });
 
-// Chaikin-smoothed stroke of stamped discs: one thick, tapering brush line.
 function smooth(pts, rounds = 3) {
   for (let r = 0; r < rounds; r++) {
     const out = [pts[0]];
@@ -44,101 +41,78 @@ function stroke(ctrl, radius, key) {
   const pts = smooth(ctrl), dense = [];
   for (let i = 0; i < pts.length - 1; i++) {
     const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
-    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
+    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 3));
     for (let k = 0; k < n; k++) dense.push([x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n]);
   }
   dense.push(pts[pts.length - 1]);
   dense.forEach(([x, y], i) => { const r = radius(i / (dense.length - 1)); t.ellipse(x, y, r, r, key); });
 }
-function thickLine(x0, y0, x1, y1, w, key) {
-  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2);
-  for (let i = 0; i <= n; i++) t.ellipse(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, w / 2, w / 2, key);
+// crayon texture: streaks of lighter/darker colour inside a filled area
+function hatch(key, light, dark, seed) {
+  let s = seed;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const g = t.grid;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (g[y][x] !== key) continue;
+    const stripe = (x * 2 + y) % 5;
+    if (stripe === 0 && rnd() < 0.75) g[y][x] = light;
+    else if (dark && stripe === 3 && rnd() < 0.25) g[y][x] = dark;
+  }
 }
-const vee = (x, y, w, h, key, up = true) => {
-  const tip = up ? y - h : y + h;
-  t.line(x - w, y, x, tip, key).line(x, tip, x + w, y, key);
-};
 
-// The S: head end top right, belly in the middle, tail bottom left.
-const S = [[94, 34], [72, 26], [50, 28], [40, 40], [50, 52], [70, 62], [80, 73], [72, 83], [50, 87], [27, 85], [13, 79], [8, 69]];
-const girth = u => 4.5 + 8 * Math.sin(Math.min(1, Math.max(0, (u - 0.08) / 0.78)) * Math.PI) ** 0.8 - (u > 0.86 ? (u - 0.86) * 16 : 0);
-
-function wings() {
-  // bat wing rising from the back of the neck: light membrane with a curved
-  // trailing edge between the fingers, dark finger bones
-  const root = [62, 27], tips = [[40, 9], [55, 2], [73, 6]];
-  t.polygon([root, [38, 22], tips[0], [45, 15], [49, 13], tips[1], [60, 12], [64, 11], tips[2], [74, 14], [78, 22], [70, 28]], 'P');
-  t.polygon([root, [38, 22], tips[0], [47, 17], [52, 19]], 'p');               // shaded panel near the body
-  t.polygon([root, tips[1], [60, 14], [62, 20]], 'p');
-  for (const tip of tips) thickLine(root[0], root[1], tip[0], tip[1], 1.8, 'q');   // finger bones
-  t.ellipse(root[0], root[1], 3, 2.5, 'q');
-}
-function arm() {
-  // THE beefy arm out of the back: deltoid, huge bicep, thick forearm, big fist
-  t.ellipse(42, 36, 9, 8, 'a');                                   // shoulder
-  t.ellipse(28, 28, 11, 9, 'a');                                  // bicep
-  t.polygon([[16, 30], [15, 16], [20, 10], [31, 10], [30, 20], [27, 30]], 'a');   // forearm
-  t.ellipse(23, 8, 9, 7, 'a');                                    // fist
-  // shading: underside of bicep and forearm, knuckles, light on top
-  t.polygon([[20, 34], [30, 37], [40, 43], [48, 42], [38, 38], [27, 33]], 'A');
-  t.polygon([[15, 18], [17, 30], [19, 30], [18, 18]], 'A');
-  t.ellipse(25, 24, 6, 3, 'n'); t.ellipse(40, 31, 4, 2, 'n'); t.ellipse(20, 4, 4, 2, 'n');
-  for (const x of [17, 22, 27]) t.line(x, 9, x + 2, 13, 'N');    // finger creases
-  t.line(31, 7, 31, 12, 'N');                                      // thumb
-}
+// the tall S: head top right, down the left, bulge right, tail sweeping left
+const S = [[50, 29], [40, 24], [30, 26], [24, 36], [24, 48], [30, 58], [43, 64], [53, 73], [54, 86], [47, 95], [33, 99], [19, 99], [6, 95]];
+const girth = u => (u < 0.12 ? 6 : u < 0.62 ? 6.6 : 6.6 - (u - 0.62) / 0.38 * 5.6);
 
 function draw(talking) {
   t.clear();
-  wings();
+  // wings on a short stalk from the back: two holly leaves
+  t.line(25, 22, 26, 17, 'q');
+  // holly leaves: sharp points with concave edges between them
+  t.polygon([[8, 15], [13, 13], [11, 8], [16, 10], [17, 5], [20, 9], [23, 4], [24, 10], [26, 19], [21, 17], [20, 21], [16, 18], [13, 21], [13, 17]], 'p');
+  t.polygon([[24, 8], [26, 4], [28, 6], [30, 1], [32, 5], [35, 4], [34, 9], [38, 12], [34, 13], [35, 17], [31, 15], [28, 19], [26, 18]], 'p');
+  hatch('p', 'q', 'P', 7);
+  // the S body and the crocodile head
   stroke(S, girth, 'g');
-  // head: chunky, snout pointing right
-  t.ellipse(96, 34, 12, 10, 'g');
-  t.polygon([[98, 26], [125, 32], [125, 41], [100, 46]], 'g');
-  // belly shade on the inner curve, highlight along the back
-  stroke([[46, 38], [56, 49], [72, 58], [78, 70]], () => 2.2, 'd');
-  stroke([[86, 26], [70, 25], [54, 27], [44, 35]], () => 1.2, 'G');
-  stroke([[88, 27], [100, 26], [112, 30]], () => 1, 'G');
-  arm();
-  // consummate V spikes (outlined by the outline pass)
-  const up = (x, y, s = 1) => t.polygon([[x - 5 * s, y + 3], [x, y - 8 * s], [x + 5 * s, y + 3]], 'g');
-  const out = (x, y, dir) => t.polygon([[x - 3 * dir, y - 5], [x + 8 * dir, y], [x - 3 * dir, y + 5]], 'g');
-  [[82, 24], [90, 24]].forEach(([x, y]) => up(x, y, 0.8));        // behind the head
-  [[36, 46, -1], [38, 58, -1]].forEach(([x, y, dir]) => out(x, y, dir));   // outer curve
-  [[88, 66, 1], [88, 78, 1]].forEach(([x, y, dir]) => out(x, y, dir));     // belly curve
-  [[62, 78], [48, 78], [34, 76], [22, 72]].forEach(([x, y]) => up(x, y));  // tail ridges
+  t.polygon([[43, 23], [54, 22], [70, 26], [71, 31], [53, 33], [53, 36], [69, 36], [68, 39], [52, 44], [45, 39]], 'g');
+  t.ellipse(68, 25, 2.8, 2.4, 'g');                                   // nostril bump
+  // the lumpy beefy arm hanging from the back, fist at the bottom
+  const arm = [[4, 31], [9, 29], [15, 29], [20, 31], [21, 35], [19, 39], [15, 42], [12, 43], [11, 47], [12, 51], [11, 54], [6, 55], [3, 52], [1, 47], [2, 40], [2, 35]];
+  t.polygon(arm, 'a');
+  for (const [x, y, r] of [[6, 31, 3], [12, 30, 3], [17, 32, 3], [4, 38, 2.5], [3, 45, 2], [8, 52, 3]]) t.ellipse(x, y, r, r, 'a');   // muscle lumps
+  hatch('a', 'n', 'A', 3);
+  // mouth: open jaw (wider when talking)
+  const drop = talking ? 3 : 0;
+  t.polygon([[51, 31], [72, 30], [70, 36 + drop], [52, 37 + drop]], '.');
+  t.polygon([[51, 32], [71, 31], [69, 36 + drop], [52, 37 + drop]], 'r');
+  hatch('g', 'h', 'G', 11);
   t.outline('k');
-  // light V inside each ridge
-  for (const [x, y] of [[82, 24], [90, 24], [62, 78], [48, 78], [34, 76], [22, 72]]) vee(x, y, 2, 4, 'G');
-  // black stick legs with three-toed feet
-  for (const x of [62, 77]) {
-    thickLine(x, 90, x - 1, 106, 4, 'x');                                       // rim
-    thickLine(x - 1, 107, x - 7, 110, 3, 'x'); thickLine(x - 1, 107, x + 5, 110, 3, 'x');
-    thickLine(x, 90, x - 1, 106, 2.4, 'k');
-    thickLine(x - 1, 107, x - 7, 110, 1.6, 'k'); thickLine(x - 1, 107, x + 5, 110, 1.6, 'k'); thickLine(x - 1, 107, x - 1, 110, 1.6, 'k');
+  // arm muscle lines and knuckles
+  t.polyline([[8, 34], [11, 36], [14, 35]], 'A'); t.polyline([[5, 41], [8, 43], [10, 42]], 'A');
+  for (const x of [4, 7, 10]) t.line(x, 53, x, 55, 'k');
+  // consummate V's: scales on the chest...
+  for (const [x, y] of [[26, 36], [29, 38], [23, 41], [27, 42], [30, 44], [24, 46], [28, 48], [26, 52], [30, 53]]) {
+    t.set(x - 1, y - 1, 'k'); t.set(x, y, 'k'); t.set(x + 1, y - 1, 'k');
   }
-  // mouth with consummate-V teeth
-  if (talking) {
-    t.polygon([[102, 38], [126, 36], [126, 46], [104, 46]], 'r');
-    t.line(102, 38, 126, 36, 'k'); t.line(104, 46, 126, 46, 'k');
-    for (const x of [108, 114, 120]) t.polygon([[x - 2, 38], [x, 43], [x + 2, 38]], 'S');
-    for (const x of [111, 117, 123]) t.polygon([[x - 2, 46], [x, 41], [x + 2, 46]], 'S');
-    t.fillRect(126, 38, 2, 7, 'f'); t.fillRect(126, 40, 2, 3, 'F');
-  } else {
-    t.line(102, 40, 125, 38, 'k');
-    for (const x of [108, 114, 120]) t.polygon([[x - 2, 39], [x, 44], [x + 2, 39]], 'S');
+  // ...teeth: two down from the top jaw, three up from the bottom
+  const tooth = (x, y, dir) => { t.set(x - 1, y, 'S'); t.set(x, y, 'S'); t.set(x + 1, y, 'S'); t.set(x, y + dir, 'S'); };
+  for (const x of [60, 66]) tooth(x, 32, 1);                          // two V's down from the top jaw
+  for (const x of [56, 62, 68]) tooth(x, 36 + drop, -1);              // three V's up from the bottom
+  if (talking) { t.set(72, 32, 'f'); t.set(73, 33, 'F'); t.set(72, 34, 'F'); t.set(73, 35, 'f'); t.set(72, 36, 'f'); }
+  // three tail ridges, outlined green triangles standing on the tail
+  for (const [x, y] of [[16, 92], [25, 90], [34, 87]]) {
+    t.polygon([[x - 3, y + 2], [x + 1, y - 5], [x + 3, y + 1]], 'g');
+    t.polyline([[x - 3, y + 2], [x + 1, y - 5], [x + 3, y + 1]], 'k');
   }
-  t.ellipse(120, 32, 1, 1, 'k');                                   // nostril
-  // the eyes float above the head: two rings with dot irises...
-  for (const cx of [90, 103]) {
-    t.ellipse(cx, 15, 6.2, 6.2, 'x');                                            // rim
-    t.ellipse(cx, 15, 5, 5, 'k');
-    t.ellipse(cx, 15, 3.6, 3.6, 'w');
-    t.ellipse(cx + 1.5, 16, 1.2, 1.2, 'e');
+  // eyes: two dots floating above the snout, and the check-mark V eyebrow
+  for (const [x, y] of [[54, 14], [59, 16]]) { t.fillRect(x - 1, y - 1, 4, 4, 'x'); t.fillRect(x, y, 2, 2, 'k'); }
+  t.polyline([[54, 2], [56, 10], [63, 1]], 'x'); t.polyline([[55, 2], [57, 10], [64, 1]], 'x');
+  t.polyline([[54, 3], [56, 11], [63, 2]], 'k');
+  // black stick legs with L feet pointing right
+  for (const x of [22, 37]) {
+    t.fillRect(x - 1, 103, 3, 15, 'x'); t.fillRect(x - 1, 117, 13, 3, 'x');
+    t.line(x, 104, x, 118, 'k'); t.line(x, 118, x + 11, 118, 'k');
   }
-  // ...friendly, until the angry V eyebrow goes on
-  thickLine(83, 6, 96.5, 12.5, 4.2, 'x'); thickLine(96.5, 12.5, 110, 6, 4.2, 'x');   // rim
-  thickLine(83, 6, 96.5, 12.5, 2.4, 'k');
-  thickLine(96.5, 12.5, 110, 6, 2.4, 'k');
 }
 
 draw(false); t.frames[0].name = 'idle';
