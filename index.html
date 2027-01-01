@@ -658,69 +658,271 @@ let ninjaRoofs = [];
 let ledBuilding = null;
 const HORIZON = 0.66;  // fraction of H where rooftops sit (8th-floor vantage)
 
+/* ======================================================== APARTMENT LIFE == */
+// Every window has an address (building / floor / apartment / window, e.g.
+// B7-F2-A1-W0) and a boolean `lit`. A fast town clock plays only the dark
+// hours, 15:00 -> 09:00, once every 20 real minutes; it is derived from real
+// time, so every visitor sees the same moment of the night. Each apartment
+// gets a household schedule per town night (every night is a party night:
+// midnight peak, after-parties, never completely dark), and a smoother
+// releases the resulting switches at a calm rate scaled to the window count.
+// Tuned by simulation in #17. The cathedral clock, countdown board and
+// midnight firework wall keep real Helsinki time.
 const nearWindowWarm = ['#a36844', '#e7aa65', '#c7884b', '#efc687', '#b28860'];
+const midWindowWarm = ['#ffca7a', '#ffd9a0', '#fff0c9', '#ffb066'];
 const nearFacade = '#070912';
-const apartmentLightTarget = 0.65;
-let apartmentWindows = [], apartmentContext, apartmentLitCount = 0;
-let apartmentTime = 0, nextApartmentChange = 0, apartmentTransition = null;
+const TOWN_START = 15, TOWN_END = 33, TOWN_LOOP_S = 20 * 60;
+const LIGHT_BUDGET_PER_WINDOW = 0.0031;   // switches per second per window
+const LIGHT_MIN_HOLD_S = 10;              // no light on (or off) shorter than this
+const LIGHT_FADE_S = 0.5;
+const LIGHT_SNAP_BACKLOG_S = 20;          // a bigger backlog (hidden tab): snap
+const WINDOW_STYLES = {
+  near: { facade: nearFacade, dark: '#151a2a', pad: 2, glow: 0.1 },
+  mid:  { facade: '#131730', dark: '#0d1024', pad: 2, glow: 0.12 },
+  led:  { facade: '#161a34', dark: '#0d1024', pad: 1, glow: 0 },
+};
 
-function drawApartmentWindow(c, { x, y, tint }, level) {
-  if (level > 0) {
-    c.fillStyle = tint;
-    c.globalAlpha = 0.1 * level;
-    c.fillRect(x - 2, y - 2, 18, 19);
+let cityWindows = [], apartments = [], windowOccluders = [], buildingSeq = 0, windowSeq = 0;
+const lights = { night: -1, events: [], next: 0, pending: [], tokens: 0, fades: [] };
+
+function makeLife(rand) {
+  const gauss = (mu, sd, lo, hi) => {
+    let u = 0, v = 0;
+    while (!u) u = rand();
+    while (!v) v = rand();
+    const g = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+    return Math.min(hi, Math.max(lo, mu + g * sd));
+  };
+  const uniform = (a, b) => a + rand() * (b - a);
+  const choose = table => {
+    let r = rand() * table.reduce((s, [w]) => s + w, 0);
+    for (const [w, v] of table) if ((r -= w) <= 0) return v;
+    return table[table.length - 1][1];
+  };
+
+  // Household types on a party night: almost everyone is up for midnight,
+  // hosts keep an after-party going, a few TVs / night shifts keep the city
+  // from ever going completely dark.
+  const TYPES = [
+    [0.30, 'worker'], [0.14, 'family'], [0.12, 'retiree'], [0.12, 'nightOwl'],
+    [0.12, 'partyGoer'], [0.10, 'host'], [0.05, 'away'], [0.05, 'tv'],
+  ];
+
+  // Light intervals [start, end, room] in town hours for one apartment.
+  // room: 0 = living room, 1 = bedroom, 2 = kitchen (clamped to the windows it has).
+  function schedule(nRooms) {
+    const kind = choose(TYPES);
+    const room = r => Math.min(r, nRooms - 1);
+    const iv = [];
+    const add = (s, e, r) => { if (e > s) iv.push([Math.max(TOWN_START, s), Math.min(TOWN_END, e), room(r)]); };
+    if (kind === 'away') return { kind, iv };
+    if (kind === 'tv') { add(gauss(16, 1, 15, 19), gauss(31.5, 1, 29, 33), 0); return { kind, iv }; }
+
+    let home, bed, wake, leave = TOWN_END;
+    switch (kind) {
+      case 'worker':
+        home = gauss(16.8, 1, 15, 19.5); bed = gauss(25.4, 1, 24.2, 28);
+        wake = gauss(31.2, .7, 29.8, 32.5); leave = gauss(32, .4, 31.2, 33); break;
+      case 'family':
+        home = gauss(16.2, .8, 15, 18.5); bed = gauss(24.9, .6, 24.1, 26.5);
+        wake = gauss(31, .6, 29.8, 32.3); leave = gauss(31.9, .4, 31.1, 33); break;
+      case 'retiree':
+        home = TOWN_START;
+        bed = rand() < .6 ? gauss(24.6, .5, 24.05, 26) : gauss(22.3, .8, 20.5, 23.8);
+        wake = gauss(30.2, .8, 29, 32); break;
+      case 'nightOwl':
+        home = gauss(15.8, .7, 15, 18); bed = gauss(27.3, 1.2, 25, 30.5);
+        wake = gauss(32.2, .5, 31.2, 33); break;
+      case 'partyGoer':
+        home = gauss(16.5, 1, 15, 19); bed = 0;   // set below
+        wake = gauss(32.4, .4, 31.5, 33); break;
+      case 'host':
+        home = gauss(16.2, .8, 15, 18); bed = gauss(28.2, 1.1, 26, 31.5);   // after-party ends
+        wake = TOWN_END; break;
+    }
+
+    if (kind === 'partyGoer') {            // out celebrating, back in the small hours
+      const out = gauss(21.8, .8, 20.5, 23.5), back = gauss(27, 1.2, 25, 30.5);
+      bed = back + gauss(.4, .2, .15, .9);
+      add(home, out, 0); add(back, bed, 0);
+    } else if (kind === 'host') {          // evening, then every room lit for the after-party
+      add(home, bed, 0);
+      for (let r = 1; r < nRooms; r++) add(gauss(23.9, .3, 23.5, 24.5), bed - uniform(0, .3), r);
+    } else {
+      add(home, bed, 0);
+    }
+    if (kind !== 'host' && rand() < .45) add(bed - gauss(.4, .1, .25, .65), bed + gauss(.05, .03, 0, .1), 1);
+    if (kind !== 'host' && rand() < .5) {  // one longer kitchen stay in the evening
+      const s = uniform(home, Math.max(home, Math.min(bed, 24) - 1));
+      add(s, s + gauss(.8, .2, .5, 1.2), 2);
+    }
+    // midnight: awake households light another room (champagne, windows
+    // full of people watching the fireworks) for about an hour
+    const upAtMidnight = kind === 'host' || kind === 'nightOwl' || bed > 24.2 && (kind !== 'partyGoer');
+    if (upAtMidnight && nRooms > 1 && rand() < .9) add(gauss(23.5, .3, 23, 24), gauss(24.9, .5, 24.2, 26.2), 1 + (rand() < .5 ? 1 : 0));
+    if (wake < leave - .2) add(wake, leave, 2);   // breakfast until leaving
+    return { kind, iv };
   }
-  if (level < 1) {
-    c.fillStyle = '#151a2a';
-    c.globalAlpha = 1;
-    c.fillRect(x, y, 14, 15);
-  }
-  if (level > 0) {
-    c.fillStyle = tint;
-    c.globalAlpha = level;
-    c.fillRect(x, y, 14, 15);
-  }
-  c.globalAlpha = 1;
+  return { schedule };
+}
+const life = makeLife(Math.random);
+
+function townClock(ms = Date.now()) {
+  const loops = ms / 1000 / TOWN_LOOP_S;
+  return { night: Math.floor(loops), hour: TOWN_START + (loops % 1) * (TOWN_END - TOWN_START) };
 }
 
-function updateApartmentLights(dt) {
-  if (dt <= 0 || !apartmentWindows.length) return;
-  if (nextApartmentChange === 0) nextApartmentChange = rand(3, 8);
-  apartmentTime += dt;
+// Paints one window on its cached layer canvas; level 0 = dark, 1 = lit.
+function drawWindow(win, level) {
+  const { c, style: st, x, y, w, h } = win;
+  const px = x - st.pad, py = y - st.pad, pw = w + 2 * st.pad, ph = h + 2 * st.pad;
+  c.save();
+  c.fillStyle = st.facade;
+  c.fillRect(px, py, pw, ph);
+  if (level > 0 && st.glow) {
+    c.fillStyle = win.tint; c.globalAlpha = st.glow * level;
+    c.fillRect(px, py, pw, ph);
+  }
+  if (level < 1) {
+    c.globalAlpha = 1; c.fillStyle = st.dark;
+    c.fillRect(x, y, w, h);
+  }
+  if (level > 0) {
+    c.globalAlpha = win.alpha * level; c.fillStyle = win.tint;
+    c.fillRect(x, y, w, h);
+  }
+  c.restore();
+}
 
-  if (apartmentTransition) {
-    const { window: room, start } = apartmentTransition;
-    const c = apartmentContext;
-    const progress = Math.min(1, (apartmentTime - start) / 0.5);
-    const eased = progress * progress * (3 - 2 * progress);
-    c.save();
-    c.fillStyle = nearFacade;
-    c.fillRect(room.x - 2, room.y - 2, 18, 19);
-    drawApartmentWindow(c, room, room.lit ? eased : 1 - eased);
-    c.restore();
-    if (progress === 1) apartmentTransition = null;
+// floors: rows of { x, y, w, h, tint, alpha }, top floor first. Splits each
+// floor into apartments of 1-3 neighbouring windows (living room, bedroom,
+// kitchen) and draws them dark; lights come on once schedules are applied.
+function registerBuilding(c, styleName, floors) {
+  const b = buildingSeq++, style = WINDOW_STYLES[styleName];
+  floors.forEach((row, r) => {
+    const floor = floors.length - 1 - r;                 // F0 = ground floor
+    for (let i = 0, a = 0; i < row.length; a++) {
+      const size = Math.min(row.length - i, chance(0.25) ? 1 : chance(0.6) ? 2 : 3);
+      const apt = { id: `B${b}-F${floor}-A${a}`, windows: [] };
+      for (let k = 0; k < size; k++, i++) {
+        const win = Object.assign(row[i], { id: `${apt.id}-W${k}`, c, style, apt,
+          seq: windowSeq++, lit: false, changedAt: -Infinity, spans: [] });
+        drawWindow(win, 0);
+        apt.windows.push(win);
+      }
+      apartments.push(apt);
+    }
+  });
+}
+// Something drawn over earlier windows (cathedral, billboards...): windows it
+// covers stay static instead of being repainted on top of it.
+function addOccluder(c, x, y, w, h) { windowOccluders.push({ c, x, y, w, h, seq: windowSeq }); }
+function pruneHiddenWindows() {
+  const hidden = win => {
+    const p = win.style.pad;
+    if (win.x - p < 0 || win.y - p < 0 || win.x + win.w + p > win.c.canvas.width ||
+        win.y + win.h + p > win.c.canvas.height) return true;
+    return windowOccluders.some(o => o.c === win.c && win.seq < o.seq &&
+      win.x - p < o.x + o.w && win.x + win.w + p > o.x && win.y - p < o.y + o.h && win.y + win.h + p > o.y);
+  };
+  apartments.forEach(apt => { apt.windows = apt.windows.filter(win => !hidden(win)); });
+  apartments = apartments.filter(apt => apt.windows.length);
+  cityWindows = apartments.flatMap(apt => apt.windows);
+}
+
+// New schedules for every apartment, flattened into a sorted switch list.
+function planNight(night) {
+  const events = [];
+  for (const apt of apartments) {
+    const { iv } = life.schedule(apt.windows.length);
+    apt.windows.forEach((win, room) => {
+      const spans = [];
+      iv.filter(v => v[2] === room).sort((p, q) => p[0] - q[0]).forEach(([s0, e0]) => {
+        const last = spans[spans.length - 1];
+        if (last && s0 <= last[1]) last[1] = Math.max(last[1], e0); else spans.push([s0, e0]);
+      });
+      win.spans = spans;
+      for (const [s0, e0] of spans) {
+        events.push({ t: s0, win, on: true });
+        if (e0 < TOWN_END) events.push({ t: e0, win, on: false });
+      }
+    });
+  }
+  events.sort((p, q) => p.t - q.t);
+  Object.assign(lights, { night, events, next: 0 });
+}
+const litAt = (win, hour) => win.spans.some(([s0, e0]) => s0 <= hour && hour < e0);
+
+function setLit(win, on, nowS, fade) {
+  win.lit = on;
+  win.changedAt = nowS;
+  lights.fades = lights.fades.filter(f => f.win !== win);
+  if (fade) lights.fades.push({ win, start: nowS });
+  else drawWindow(win, on ? 1 : 0);
+}
+// Bring every window to its scheduled state at `hour`: instantly (snap) or
+// through the smoother.
+function resyncLights(hour, nowS, snap) {
+  const ev = lights.events;
+  while (lights.next < ev.length && ev[lights.next].t <= hour) lights.next++;
+  lights.pending = [];
+  for (const win of cityWindows) {
+    const want = litAt(win, hour);
+    if (want === win.lit) continue;
+    if (snap) setLit(win, want, nowS, false);
+    else lights.pending.push({ win, on: want });
+  }
+}
+
+function updateTownLights(nowMs, dt) {
+  if (!cityWindows.length) return;
+  const nowS = nowMs / 1000;
+  const { night, hour } = townClock(nowMs);
+  if (night !== lights.night) {
+    const first = lights.night === -1;
+    planNight(night);
+    resyncLights(hour, nowS, first);
+  }
+  const ev = lights.events;
+  while (lights.next < ev.length && ev[lights.next].t <= hour) {
+    const { win, on } = ev[lights.next++];
+    lights.pending.push({ win, on });
   }
 
-  if (apartmentTime < nextApartmentChange) return;
-  nextApartmentChange = apartmentTime + rand(3, 8);
-  const ready = apartmentWindows.filter(room => room.readyAt <= apartmentTime);
-  if (!ready.length) return;
-  const litFraction = apartmentLitCount / apartmentWindows.length;
-  // Steer toward the target while leaving either direction possible.
-  const turnOn = chance(Math.max(0.15, Math.min(0.85, 0.5 + 3 * (apartmentLightTarget - litFraction))));
-  const preferred = ready.filter(room => room.lit !== turnOn);
-  const room = pick(preferred.length ? preferred : ready);
-  room.lit = !room.lit;
-  room.tint ??= pick(nearWindowWarm);
-  room.readyAt = apartmentTime + 45;
-  apartmentLitCount += room.lit ? 1 : -1;
-  apartmentTransition = { window: room, start: apartmentTime };
+  const budget = Math.max(0.5, LIGHT_BUDGET_PER_WINDOW * cityWindows.length);
+  if (lights.pending.length > budget * LIGHT_SNAP_BACKLOG_S) {
+    resyncLights(hour, nowS, true);                  // e.g. back from a hidden tab
+  }
+  lights.tokens = Math.min(2, lights.tokens + budget * dt);
+  while (lights.tokens >= 1 && lights.pending.length) {
+    let i = 0, released = false;
+    while (i < lights.pending.length) {
+      const { win, on } = lights.pending[i];
+      if (on === win.lit) { lights.pending.splice(i, 1); continue; }     // already there
+      if (nowS - win.changedAt < LIGHT_MIN_HOLD_S) { i++; continue; }   // hold a bit longer
+      lights.pending.splice(i, 1);
+      setLit(win, on, nowS, true);
+      lights.tokens -= 1;
+      released = true;
+      break;
+    }
+    if (!released) break;
+  }
+
+  lights.fades = lights.fades.filter(f => {
+    const t = Math.min(1, (nowS - f.start) / LIGHT_FADE_S);
+    const eased = t * t * (3 - 2 * t);
+    drawWindow(f.win, f.win.lit ? eased : 1 - eased);
+    return t < 1;
+  });
 }
 
 function buildCity() {
   cityLayers = [];
   ninjaRoofs = [];
   ledBuilding = null;
+  cityWindows = []; apartments = []; windowOccluders = []; buildingSeq = windowSeq = 0;
+  Object.assign(lights, { night: -1, events: [], next: 0, pending: [], tokens: 0, fades: [] });
 
   // --- far layer: distant hills + faint towers (darkest, slowest parallax) ---
   const far = document.createElement('canvas');
@@ -757,28 +959,20 @@ function buildCity() {
     // roof trim
     mc.fillStyle = '#1b2142';
     mc.fillRect(b.x - 2, b.top - 4, b.w + 4, 5);
-    // windows (some lit)
+    // windows: whole pixels so single windows can be repainted cleanly
     const cols = Math.max(2, (b.w / 18) | 0);
     const rows = Math.max(3, (b.h / 24) | 0);
+    const ww = Math.max(3, Math.round((b.w - 16) / cols * 0.5)), wh = 10;
+    const floors = [];
     for (let r = 0; r < rows; r++) {
+      const row = [];
       for (let c = 0; c < cols; c++) {
-        const wx = b.x + 6 + c * (b.w - 10) / cols;
-        const wy = b.top + 10 + r * (b.h - 14) / rows;
-        const ww = (b.w - 16) / cols * 0.5, wh = 10;
-        if (chance(0.32)) {
-          const warm = pick(['#ffca7a','#ffd9a0','#fff0c9','#ffb066']);
-          mc.fillStyle = warm;
-          mc.globalAlpha = rand(0.5, 0.95);
-          mc.fillRect(wx, wy, ww, wh);
-          mc.globalAlpha = 0.12;
-          mc.fillRect(wx-2, wy-2, ww+4, wh+4); // faint glow
-          mc.globalAlpha = 1;
-        } else {
-          mc.fillStyle = '#0d1024';
-          mc.fillRect(wx, wy, ww, wh);
-        }
+        row.push({ x: Math.round(b.x + 6 + c * (b.w - 10) / cols), y: Math.round(b.top + 10 + r * (b.h - 14) / rows),
+          w: ww, h: wh, tint: pick(midWindowWarm), alpha: rand(0.5, 0.95) });
       }
+      floors.push(row);
     }
+    registerBuilding(mc, 'mid', floors);
   });
 
   // --- Turku Cathedral: recognizable tower + clock + cross, nave & buttresses
@@ -790,6 +984,7 @@ function buildCity() {
   // plinth down to the same ground line as the other buildings, so the
   // church stands on the street instead of floating above it
   const ground = hy + WH * 0.05;
+  addOccluder(mc, cx - 8, cTop - 30, cw + 16, ground - cTop + 30);
   mc.fillRect(cx - 6, cBase - 2, cw + 12, ground - cBase + 2);
   mc.fillStyle = '#141830';
   mc.fillRect(cx - 6, cBase - 2, cw + 12, 3);                // base course
@@ -874,17 +1069,14 @@ function buildCity() {
     board: { x: lx + 10, y: lTop + 14, w: lw - 20, h: 46 } };
   const oldBoards = boards;
   boards = [newBoard('main', ledBuilding.board, '#ff5a1f')];
+  addOccluder(mc, lx - 3, lTop - 6, lw + 6, lh + 6);
   mc.fillStyle = '#161a34';
   mc.fillRect(lx, lTop, lw, lh);
   mc.fillStyle = '#1e2450';
   mc.fillRect(lx - 3, lTop - 4, lw + 6, 6);
-  // some windows below the board
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 5; c++) {
-    mc.fillStyle = chance(0.4) ? '#ffca7a' : '#0d1024';
-    mc.globalAlpha = chance(0.4) ? 0.8 : 1;
-    mc.fillRect(lx + 12 + c*20, lTop + 74 + r*18, 10, 10);
-    mc.globalAlpha = 1;
-  }
+  // apartments below the board
+  registerBuilding(mc, 'led', [0, 1, 2, 3].map(r => [0, 1, 2, 3, 4].map(c => (
+    { x: lx + 12 + c*20, y: lTop + 74 + r*18, w: 10, h: 10, tint: '#ffca7a', alpha: 0.8 }))));
   // board frame
   mc.fillStyle = '#05060f';
   mc.fillRect(lx + 6, lTop + 10, lw - 12, 54);
@@ -911,6 +1103,7 @@ function buildCity() {
     const spot = place(bbW + 8, fracs);
     if (!spot) return;
     const bx = spot.x + 4, by = spot.roof - 14 - bbH;
+    addOccluder(mc, bx - 4, by - 4, bbW + 8, spot.roof - by + 4);
     mc.fillStyle = '#0c0f22';
     mc.fillRect(bx + bbW * 0.2, by + bbH, 3, spot.roof - by - bbH);
     mc.fillRect(bx + bbW * 0.8 - 3, by + bbH, 3, spot.roof - by - bbH);
@@ -940,6 +1133,7 @@ function buildCity() {
   {
     const w = addNeon(lx, lTop - 9, lw, 18, '#ff2bd6', '#3a1433');
     const s0 = neonSigns[0]; s0.x = lx + (lw - w) / 2;
+    addOccluder(mc, s0.x, lTop - 6, w, 6);
     mc.fillStyle = '#0c0f22';                                   // mounting rail
     mc.fillRect(s0.x, lTop - 6, w, 2);
     mc.fillRect(s0.x + 6, lTop - 6, 2, 6); mc.fillRect(s0.x + w - 8, lTop - 6, 2, 6);
@@ -950,6 +1144,7 @@ function buildCity() {
     const spot = place(nw, [0.74, 0.54, 0.1, 0.96]);
     if (spot) {
       addNeon(spot.x, spot.roof - 12, nw, 22, '#22e6ff', '#10303a');
+      addOccluder(mc, spot.x, spot.roof - 9, nw, 9);
       mc.fillStyle = '#0c0f22';
       mc.fillRect(spot.x, spot.roof - 9, nw, 2);
       mc.fillRect(spot.x + 8, spot.roof - 9, 2, 9); mc.fillRect(spot.x + nw - 10, spot.roof - 9, 2, 9);
@@ -965,13 +1160,6 @@ function buildCity() {
   const ny = WH * 0.86;
   const nearDepth = 0.7;
   nc.fillStyle = nearFacade;
-  apartmentWindows = [];
-  apartmentContext = nc;
-  apartmentLitCount = 0;
-  apartmentTime = 0;
-  nextApartmentChange = 0;
-  apartmentTransition = null;
-  const driftMargin = Math.ceil(6 * nearDepth);
   let nx = -30;
   while (nx < WW + 30) {
     const bw = rand(80, 200), bh = rand(40, 90);
@@ -985,26 +1173,22 @@ function buildCity() {
       nc.beginPath(); nc.moveTo(nx + bw*0.7, ny - bh);
       nc.lineTo(nx + bw*0.7, ny - bh - 26); nc.stroke();
     }
-    // Keep facade lighting on the cached layer.
+    // Facade windows live on the cached layer and are repainted one by one.
     const cols = Math.max(2, Math.floor((bw - 24) / 28));
     const colWidth = (bw - 24) / cols;
+    const floors = [];
     for (let wy = Math.round(ny - bh + 18); wy + 15 < WH; wy += 33) {
-      for (let col = 0; col < cols; col++) {
-        const wx = Math.round(nx + 12 + (col + 0.5) * colWidth - 7);
-        const lit = chance(apartmentLightTarget);
-        const room = { x: wx, y: wy, lit, tint: lit ? pick(nearWindowWarm) : null, readyAt: 0 };
-        drawApartmentWindow(nc, room, lit ? 1 : 0);
-        // Keep the entire repaint patch on screen throughout the parallax drift.
-        if (wx - 2 >= driftMargin && wx + 16 <= WW - driftMargin && wy - 2 >= 0 && wy + 17 <= WH) {
-          apartmentWindows.push(room);
-          if (lit) apartmentLitCount++;
-        }
-      }
+      floors.push(Array.from({ length: cols }, (_, col) => ({
+        x: Math.round(nx + 12 + (col + 0.5) * colWidth - 7), y: wy, w: 14, h: 15,
+        tint: pick(nearWindowWarm), alpha: 1 })));
     }
+    registerBuilding(nc, 'near', floors);
     nc.fillStyle = nearFacade;
     nx += bw + rand(10, 40);
   }
   cityLayers.push({ canvas: near, depth: nearDepth });
+  pruneHiddenWindows();
+  updateTownLights(Date.now(), 0);      // apply tonight's schedules right away
   if (ninjaDuel) {
     const roof = selectNinjaRoof();
     if (roof) {
@@ -1234,7 +1418,7 @@ function launchRandomRocket(midnight) {
 let lastT = 0, running = true;
 
 function update(dt, now) {
-  updateApartmentLights(dt);
+  updateTownLights(Date.now(), dt);
   // rockets
   const step = dt * 60;                 // normalize to ~60fps units
   for (let i = rockets.length - 1; i >= 0; i--) {
