@@ -25,7 +25,6 @@ const t = new PixelSprite({
     S: '#f6f1e2',                               // teeth
     a: '#dc9a58', A: '#b9783c', n: '#f0bb80',   // arm crayon: orange-tan, shade, light
     p: '#6c3f9e', q: '#3f2166', P: '#8b5cc0',   // wings: purple, hatch, light
-    m: '#eef3e4',                               // inside of the mouth: the paper shows through
     f: '#ff8a1f', F: '#ffe14d',
   },
 });
@@ -149,10 +148,11 @@ function draw(talking) {
                            [17.5, 38.4, 1.8], [3.6, 34.5, 2.4], [3.2, 40.5, 2.4], [3.6, 46.2, 2.3], [12, 44, 1.7], [12.2, 48, 1.6]]) disc(x, y, r, 'a');
   for (const x of [4, 7, 10, 12.6]) disc(x, 51.6, 1.6, 'a');        // four round finger bumps
   hatch('a', 'n', 'A', 3);
-  // the mouth: a wedge open toward the front, paper-pale inside
+  // the mouth: a wedge open toward the front; he's a flat cut-out, so the
+  // cavity is a real hole and the sky/city behind him shows through
   const drop = talking ? 2.5 : 0;
   const UP = [[58, 32], [72.5, 29.6]], LO = [[58, 33.4], [70.5, 36.4 + drop]];   // jaw edges of the wedge
-  poly([UP[0], UP[1], [72.5, 30.6], LO[1], LO[0]], 'm');
+  poly([UP[0], UP[1], [72.5, 30.6], LO[1], LO[0]], '.');
   hatch('g', 'h', 'G', 11);
   // thin crayon outline around everything
   t.outline('k');
@@ -161,14 +161,19 @@ function draw(talking) {
   const along = (edge, x) => edge[0][1] + (edge[1][1] - edge[0][1]) * (x - edge[0][0]) / (edge[1][0] - edge[0][0]);
   t.line(...px(UP[0]), ...px(UP[1]), 'k'); t.line(...px(LO[0]), ...px(LO[1]), 'k');
   // teeth: thin outlined V's, three hanging from the top jaw, three up from the bottom
-  for (const x of [63, 66, 69]) {
-    const [bx, by] = px([x, along(UP, x)]);
-    t.line(bx - 1, by, bx, by + 3, 'k').line(bx, by + 3, bx + 1, by, 'k');
-  }
-  for (const x of [64, 67, 70]) {
-    const [bx, by] = px([x, along(LO, x)]);
-    t.line(bx - 1, by, bx, by - 3, 'k').line(bx, by - 3, bx + 1, by, 'k');
-  }
+  // ivory V's with a black crayon edge, so they read against whatever is
+  // behind the (see-through) mouth
+  // At this size a tooth is a hand-made pixel pattern (ivory V, black edge),
+  // stamped just inside its jaw line; flipped for the lower jaw.
+  const TOOTH = ['SSSSS', 'kSSSk', '.kSk.', '..k..'];   // ivory V (5-3-1), black edge outside it
+  const tooth = (edge, x, dir) => {
+    const [cx, cy] = px([x, along(edge, x)]);
+    TOOTH.forEach((row, r) => [...row].forEach((k, c) => {
+      if (k !== '.') t.set(cx - 2 + c, cy + dir * (1 + r), k);
+    }));
+  };
+  for (const x of [63, 66, 69]) tooth(UP, x, 1);
+  for (const x of [64, 67, 70]) tooth(LO, x, -1);
   // arm: muscle creases and the gaps between the fingers
   pen([[7, 33], [10.5, 35], [14, 34]], 0.45, 'A'); pen([[4, 40], [7, 42]], 0.45, 'A'); pen([[13, 37], [17, 36]], 0.45, 'A');
   for (const x of [5.5, 8.5, 11.3]) t.line(Math.round(x * K), Math.round(51 * K), Math.round(x * K), Math.round(53.2 * K), 'k');   // finger gaps
