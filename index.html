@@ -22,9 +22,16 @@
 <style>
   html,body{margin:0;padding:0;background:#05060f;overflow:hidden;height:100%;}
   canvas{display:block;width:100vw;height:100vh;}
-  #hint{position:fixed;left:12px;bottom:10px;color:#8a93c0;font:12px/1.4 monospace;
-        opacity:.55;pointer-events:none;user-select:none;}
+  #hint{position:fixed;left:12px;bottom:10px;color:#aab3dd;font:12px/1.4 monospace;
+        padding:5px 9px;border-radius:6px;background:rgba(5,8,25,.62);
+        -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+        pointer-events:none;user-select:none;}
   #hint b{color:#ffb066;}
+  #toast{position:fixed;left:12px;bottom:44px;padding:6px 12px;border-radius:6px;
+        background:rgba(5,8,25,.72);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+        border:1px solid #ff5a1f66;color:#ffd24d;font:14px/1.3 monospace;letter-spacing:1px;
+        pointer-events:none;user-select:none;opacity:0;transition:opacity .25s;}
+  #toast.show{opacity:1;}
   canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:none;}
   #snd{position:fixed;right:70px;bottom:14px;width:46px;height:46px;border-radius:50%;
        border:2px solid #5a6aa8;background:#0a0d20cc;font:20px/1 sans-serif;display:none;cursor:pointer;}
@@ -71,6 +78,7 @@
 <div id="hud-count" hidden></div>
 <div id="swipe-hint">&#9664; swipe to explore the town &#9654;</div>
 <button id="snd" title="Sound on/off" aria-label="Sound on/off"></button>
+<div id="toast" role="status" aria-live="polite"></div>
 <button id="pen" title="Write to the city signs" aria-label="Write to the city signs">&#9998;</button>
 <div id="compose" hidden>
   <div class="panel">
@@ -1971,13 +1979,13 @@ window.addEventListener('keydown', e => {
     openCompose();
     return;
   }
-  if (e.key === 'm' || e.key === 'M') { soundEnabled = !soundEnabled; syncSoundBtn(); }
+  if (e.key === 'm' || e.key === 'M') { soundEnabled = !soundEnabled; syncSoundBtn(); toastSound(); }
   if (e.key === 'f' || e.key === 'F') {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
     else document.exitFullscreen?.();
   }
-  if (e.key === '+' || e.key === '=') intensityBias = Math.min(4, intensityBias*1.3);
-  if (e.key === '-') intensityBias = Math.max(0.2, intensityBias/1.3);
+  if (e.key === '+' || e.key === '=') { intensityBias = Math.min(4, intensityBias*1.3); toastIntensity(); }
+  if (e.key === '-') { intensityBias = Math.max(0.2, intensityBias/1.3); toastIntensity(); }
 });
 function launchAt(x, clickY) {
   // launch a rocket from below toward the tapped height (x in world space)
@@ -2077,7 +2085,26 @@ function updateHud(t) {
 function hideSwipeHint() { swipeHint.classList.add('gone'); }
 setTimeout(hideSwipeHint, 6000);
 function syncSoundBtn() { soundBtn.textContent = soundEnabled ? '\u{1F50A}' : '\u{1F507}'; }
-soundBtn.addEventListener('click', () => { unlockAudio(); soundEnabled = !soundEnabled; syncSoundBtn(); });
+soundBtn.addEventListener('click', () => {
+  unlockAudio(); soundEnabled = !soundEnabled; syncSoundBtn(); toastSound();
+});
+
+// Brief feedback toast just above the controls hint (fixed, so no layout shift).
+const toastEl = document.getElementById('toast');
+const hintEl = document.getElementById('hint');
+let toastTimer = 0;
+function showToast(text) {
+  toastEl.textContent = text;
+  toastEl.style.bottom = (hintEl.offsetHeight + 18) + 'px';
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1500);
+}
+function toastSound() { showToast(soundEnabled ? '\u{1F50A} SOUND ON' : '\u{1F507} SOUND OFF'); }
+function toastIntensity() {
+  const limit = intensityBias >= 4 ? ' (MAX)' : intensityBias <= 0.2 ? ' (MIN)' : '';
+  showToast('INTENSITY ' + intensityBias.toFixed(1) + '\u00d7' + limit);
+}
 syncSoundBtn();
 
 /* ============================================================ MESSAGES === */
