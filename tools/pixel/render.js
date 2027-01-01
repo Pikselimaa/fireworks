@@ -2,10 +2,11 @@
 "use strict";
 // Render a sprite JSON to a zoomed preview PNG (no dependencies).
 //
-//   node tools/pixel/render.js sprites/trogdor.json /tmp/trogdor.png [--scale 8] [--frame 0|all] [--grid] [--bg #0a0d20]
+//   node tools/pixel/render.js sprites/trogdor.json /tmp/trogdor.png [--scale 8] [--frame 0|all] [--grid] [--bg #0a0d20] [--crop x,y,w,h]
 //
 // --frame all lays the frames out side by side. Transparent pixels show a
 // checkerboard unless --bg gives a backdrop colour (e.g. the night sky).
+// --crop renders only that part of the sprite (sprite pixels), for close-ups.
 
 const fs = require('fs');
 const zlib = require('zlib');
@@ -77,7 +78,14 @@ if (require.main === module) {
     console.error('Usage: node tools/pixel/render.js <sprite.json> <out.png> [--scale 8] [--frame 0|all] [--grid] [--bg #rrggbb]');
     process.exit(1);
   }
-  const sprite = PixelSprite.fromJSON(fs.readFileSync(input, 'utf8'));
+  let sprite = PixelSprite.fromJSON(fs.readFileSync(input, 'utf8'));
+  const crop = opt('--crop');
+  if (crop) {                                   // cut the frames down to the crop box
+    const [cx, cy, cw, ch] = crop.split(',').map(Number);
+    const j = sprite.toJSON();
+    sprite = new PixelSprite({ ...j, width: cw, height: ch, anchor: null,
+      frames: j.frames.map(f => ({ name: f.name, rows: sprite.use(j.frames.indexOf(f)).copyRegion(cx, cy, cw, ch).rows })) });
+  }
   const frames = frameArg === 'all' ? sprite.frames.map((_, i) => i) : [Number(frameArg)];
   fs.writeFileSync(output, render(sprite, { scale, frames, grid, bg }));
   console.log(`${output}: ${sprite.name} ${sprite.width}x${sprite.height}, ${frames.length} frame(s) at ${scale}x`);

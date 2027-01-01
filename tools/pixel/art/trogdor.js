@@ -18,14 +18,15 @@ const PixelSprite = require('../pixel');
 const K = 2;                                   // design grid -> sprite pixels
 const W = 74 * K, H = 120 * K;
 const t = new PixelSprite({
-  name: 'trogdor', width: W, height: H, anchor: [29 * K, H - 1],
+  name: 'trogdor', width: W, height: H, anchor: [35 * K, H - 1],
   palette: {
     k: '#111111', x: '#5a5a5a',                 // crayon black; faint rim for the night sky
-    g: '#4fae4a', h: '#7ccf6e', G: '#3d8f3a',   // green crayon: fill, light streaks, dark streaks
+    g: '#74c06a', h: '#b4e0a6', G: '#58a450',   // pastel green crayon: fill, paper-light streaks, dark streaks
     S: '#f6f1e2',                               // teeth
     a: '#dc9a58', A: '#b9783c', n: '#f0bb80',   // arm crayon: orange-tan, shade, light
     p: '#6c3f9e', q: '#3f2166', P: '#8b5cc0',   // wings: purple, hatch, light
-    r: '#7a1010', f: '#ff8a1f', F: '#ffe14d',
+    m: '#eef3e4',                               // inside of the mouth: the paper shows through
+    f: '#ff8a1f', F: '#ffe14d',
   },
 });
 
@@ -69,9 +70,9 @@ function hatch(key, light, dark, seed) {       // crayon streaks inside an area
   const g = t.grid;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     if (g[y][x] !== key) continue;
-    const stripe = (x * 2 + y) % 7;
-    if (stripe === 0 && rnd() < 0.8) g[y][x] = light;
-    else if (dark && stripe === 4 && rnd() < 0.3) g[y][x] = dark;
+    const stripe = (x + y * 2 + Math.floor(rnd() * 1.4)) % 6;   // wobbly diagonal crayon strokes
+    if (stripe === 0 && rnd() < 0.92) g[y][x] = light;
+    else if (dark && stripe === 3 && rnd() < 0.22) g[y][x] = dark;
   }
 }
 const isBody = (x, y) => ['g', 'h', 'G'].includes(t.get(x, y));
@@ -82,61 +83,76 @@ function topEdge(x, y0) {
 }
 
 // ---- the drawing ------------------------------------------------------------------
-const SPINE = [[50, 29], [40, 24], [30, 26], [24, 36], [24, 48], [30, 58], [43, 64], [53, 73], [54, 86], [47, 95], [33, 99], [19, 99], [6, 95]];
-const girth = u => (u < 0.12 ? 6 : u < 0.62 ? 6.6 : 6.6 - (u - 0.62) / 0.38 * 5.6);
+// tall S: hump at the top left, chest ~18 units thick, lower bowl swinging out
+// under the snout (outer edge x~68), tail sweeping left to a point
+const SPINE = [[52, 30], [42, 26], [33, 27], [28, 34], [29, 45], [36, 54], [50, 60], [58, 68], [59, 80], [52, 90], [38, 96], [22, 97], [6, 95]];
+const girth = u => (u < 0.1 ? 7 : u < 0.7 ? 9 : 9 - (u - 0.7) / 0.3 * 8);
+
+// Holly-leaf bat wings: an outline that alternates points and dips along
+// both edges (design units), plus a couple of dark ribs from the stalk.
+const WING_A = [[30, 16], [25.5, 15.2], [21, 17.5], [18, 14.2], [10, 13.5], [13.5, 10.5], [10.5, 6], [16, 7.2], [18, 2.5], [21.5, 6.5], [26.5, 2], [27, 8.5]];
+const WING_B = [[31, 16], [31.5, 9.5], [30, 3], [33.5, 4.2], [36.5, 0.5], [37.6, 4.6], [42.5, 5], [39.5, 8.6], [43.5, 13], [38.5, 12.2], [36.5, 15.5], [33.5, 13.8]];
+const RIBS = [[[30, 16], [10, 13.5]], [[30, 16], [18, 2.5]], [[31, 16], [36.5, 0.5]], [[31, 16], [43.5, 13]]];
 
 function draw(talking) {
   t.clear();
-  // wings on a short stalk from the back: two holly leaves
-  pen([[25, 22], [26, 16]], 1.2, 'q');
-  poly([[8, 15], [13, 13], [11, 8], [16, 10], [17, 5], [20, 9], [23, 4], [24, 10], [26, 19], [21, 17], [20, 21], [16, 18], [13, 21], [13, 17]], 'p');
-  poly([[24, 8], [26, 4], [28, 6], [30, 1], [32, 5], [35, 4], [34, 9], [38, 12], [34, 13], [35, 17], [31, 15], [28, 19], [26, 18]], 'p');
-  hatch('p', 'q', 'P', 7);
-  // the S body and the long crocodile head
+  // wings on a short stalk from the shoulder near the hump
+  pen([[31, 21], [30.5, 15]], 1.2, 'q');
+  poly(WING_A, 'p'); poly(WING_B, 'p');
+  hatch('p', 'P', 'q', 7);
+  for (const rib of RIBS) pen(rib, 0.55, 'q');
+  // the S body and the long crocodile head (upper jaw to x 72, slimmer lower jaw to x 70)
   body(SPINE, girth, 'g');
-  poly([[43, 23], [54, 22], [70, 26], [71, 31], [53, 33], [53, 36], [69, 36], [68, 39], [52, 44], [45, 39]], 'g');
-  disc(68, 25, 2.8, 'g');                                   // nostril bump
-  // tail ridges grow out of the tail's real top edge (measured, so they can't float)
-  for (const cx of [16, 25, 34]) {
+  poly([[44, 23], [54, 22], [70, 26], [72.5, 28.5], [72.5, 30], [58, 32], [70.5, 36], [70.5, 38.2], [66, 39.6], [52, 40.8], [45, 38]], 'g');
+  disc(68.5, 25.2, 2.6, 'g');                               // nostril bump
+  // tail ridges grow out of the tail's measured top edge: graduated, leaning right
+  for (const [cx, h] of [[19, 6], [30, 7], [40, 9]]) {
     const bx = cx * K, edge = topEdge(bx, 80 * K);
-    t.polygon([[bx - 3.5 * K, edge + 3 * K], [bx + 1 * K, edge - 6 * K], [bx + 3.5 * K, edge + 3 * K]], 'g');
+    t.polygon([[bx - 3.6 * K, edge + 3 * K], [bx + 1.8 * K, edge - h * K], [bx + 3.6 * K, edge + 3 * K]], 'g');
   }
-  // the lumpy beefy arm hanging from the back, fist at the bottom
-  poly([[4, 31], [9, 29], [15, 29], [20, 31], [21, 35], [19, 39], [15, 42], [12, 43], [11, 47], [12, 51], [11, 54], [6, 55], [3, 52], [1, 47], [2, 40], [2, 35]], 'a');
-  for (const [x, y, r] of [[6, 31, 3], [12, 30, 3], [17, 32, 3], [4, 38, 2.5], [3, 45, 2], [8, 52, 3]]) disc(x, y, r, 'a');
+  // the beefy arm: a lumpy cloud, upper arm running back, forearm hanging to a fist
+  poly([[3, 30], [21, 29], [22, 37], [14, 41], [12, 50], [2, 51], [1, 38]], 'a');
+  for (const [x, y, r] of [[5, 29.5, 3], [10.5, 28, 3.2], [16, 28.5, 3], [20.5, 31, 2.8], [21, 36, 2.6],
+                           [15.5, 40, 2.8], [12, 45, 2.8], [1.8, 35, 2.6], [1.2, 41, 2.6], [1.8, 46.5, 2.6]]) disc(x, y, r, 'a');
+  for (const x of [2.8, 5.8, 8.8, 11.6]) disc(x, 51.8, 1.9, 'a');   // four finger bumps at the bottom
   hatch('a', 'n', 'A', 3);
-  // the open mouth (wider when talking)
-  const drop = talking ? 3 : 0;
-  poly([[51, 31], [72, 30], [70, 36 + drop], [52, 37 + drop]], '.');
-  poly([[51.5, 32], [71, 31], [69, 36 + drop], [52.5, 37 + drop]], 'r');
+  // the mouth: a wedge open toward the front, paper-pale inside
+  const drop = talking ? 2.5 : 0;
+  const UP = [[58, 32], [72.5, 29.6]], LO = [[58, 33.4], [70.5, 36.4 + drop]];   // jaw edges of the wedge
+  poly([UP[0], UP[1], [72.5, 30.6], LO[1], LO[0]], 'm');
   hatch('g', 'h', 'G', 11);
-  // crayon outline: two passes = 2 px black line around everything
-  t.outline('k'); t.outline('k');
-  // ridge centre lines, so each reads as its own triangle
-  for (const cx of [16, 25, 34]) {
-    const bx = cx * K, edge = topEdge(bx, 80 * K) ?? 0;
-    t.line(bx + 1, edge + 2, bx + 1, edge + 5, 'G');
+  // thin crayon outline around everything
+  t.outline('k');
+  // jaw lines on both sides of the mouth wedge
+  const px = ([x, y]) => [Math.round(x * K), Math.round(y * K)];
+  const along = (edge, x) => edge[0][1] + (edge[1][1] - edge[0][1]) * (x - edge[0][0]) / (edge[1][0] - edge[0][0]);
+  t.line(...px(UP[0]), ...px(UP[1]), 'k'); t.line(...px(LO[0]), ...px(LO[1]), 'k');
+  // teeth: thin outlined V's, three hanging from the top jaw, three up from the bottom
+  for (const x of [62.5, 66, 69.5]) {
+    const [bx, by] = px([x, along(UP, x)]);
+    t.line(bx - 2, by, bx, by + 4, 'k').line(bx, by + 4, bx + 2, by, 'k');
   }
-  // arm muscle lines and knuckles
-  pen([[8, 34], [11, 36], [14, 35]], 0.6, 'A'); pen([[5, 41], [8, 43], [10, 42]], 0.6, 'A'); pen([[13, 38], [16, 37]], 0.6, 'A');
-  for (const x of [4, 7, 10]) pen([[x, 52.5], [x, 55]], 0.6, 'k');
-  // consummate v scales on the chest (only where there's body underneath)
-  for (const [x, y] of [[26, 36], [29, 38], [23, 41], [27, 42], [30, 44], [24, 46], [28, 48], [26, 52], [30, 53]]) {
+  for (const x of [63.5, 67, 70]) {
+    const [bx, by] = px([x, along(LO, x)]);
+    t.line(bx - 2, by, bx, by - 4, 'k').line(bx, by - 4, bx + 2, by, 'k');
+  }
+  if (talking) { poly([[72.8, 31], [74, 32.3], [72.8, 33.5], [73.8, 34.6], [72.6, 35.6]], 'f'); poly([[72.8, 32.2], [73.4, 33], [72.8, 33.8]], 'F'); }
+  // arm: muscle creases and the gaps between the fingers
+  pen([[7, 33], [10.5, 35], [14, 34]], 0.45, 'A'); pen([[4, 40], [7, 42]], 0.45, 'A'); pen([[13, 37], [17, 36]], 0.45, 'A');
+  for (const x of [4.3, 7.3, 10.2]) pen([[x, 50.6], [x, 52.4]], 0.4, 'A');
+  // consummate v scales: thin, sparse, a little irregular
+  for (const [x, y] of [[27, 37], [32, 38.5], [36, 41], [26, 42.5], [30.5, 44], [35, 46.5], [28, 48.5], [33, 50.5], [37.5, 51.5], [30, 53.5]]) {
     if (!isBody(x * K, y * K)) continue;
-    pen([[x - 1.2, y - 1.2], [x, y], [x + 1.2, y - 1.2]], 0.5, 'k');
+    pen([[x - 1, y - 1.1], [x, y], [x + 1.1, y - 1.2]], 0.4, 'k');
   }
-  // teeth: two V's down from the top jaw, three up from the bottom
-  for (const x of [60, 66]) poly([[x - 1.4, 31.6], [x, 34.2], [x + 1.4, 31.6]], 'S');
-  for (const x of [56, 62, 68]) poly([[x - 1.4, 37 + drop - 0.2], [x, 34.6 + drop], [x + 1.4, 37 + drop - 0.2]], 'S');
-  if (talking) { poly([[72, 32], [74, 33.5], [72, 35], [73.5, 36.5], [72, 38]], 'f'); poly([[72, 33.5], [73, 34.5], [72, 35.5]], 'F'); }
-  // eyes: two dots floating above the snout, and the check-mark V eyebrow
-  for (const [x, y] of [[55, 15], [60, 17]]) { disc(x, y, 1.9, 'x'); disc(x, y, 1.3, 'k'); }
-  pen([[54.5, 2.5], [56.5, 10.5], [63.5, 1.5]], 1.9, 'x');
-  pen([[54.5, 2.5], [56.5, 10.5], [63.5, 1.5]], 1.1, 'k');
+  // eyes: two tiny dots just above the head, and a compact check-mark V over them
+  for (const [x, y] of [[61, 19.2], [65, 20.2]]) { disc(x, y, 1.35, 'x'); disc(x, y, 0.95, 'k'); }
+  pen([[62, 12], [64, 17], [69.5, 10.5]], 1.2, 'x');
+  pen([[62, 12], [64, 17], [69.5, 10.5]], 0.6, 'k');
   // black stick legs with L feet pointing right
-  for (const x of [22, 37]) {
-    pen([[x, 103], [x, 118], [x + 11, 118]], 1.9, 'x');
-    pen([[x, 103], [x, 118], [x + 11, 118]], 1.1, 'k');
+  for (const x of [25, 45]) {
+    pen([[x, 102], [x, 118.3], [x + 13, 118.3]], 1.3, 'x');
+    pen([[x, 102], [x, 118.3], [x + 13, 118.3]], 0.6, 'k');
   }
 }
 
