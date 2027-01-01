@@ -1112,10 +1112,6 @@ function buildCity() {
     mc.fillRect(bx - 4, by - 4, bbW + 8, bbH + 8);
     boards.push(newBoard('msg', { x: bx, y: by, w: bbW, h: bbH }, color));
   });
-  // rooftops for cameo events (#19); landmark/sign spans are checked per footprint
-  midRoofs = buildings.filter(b => b.w >= 40 && b.x > 0 && b.x + b.w < WW)
-    .map(b => ({ left: b.x, right: b.x + b.w, cx: Math.round(b.x + b.w / 2), top: Math.round(b.top - 4) }));
-  roofBlockers = occupied.slice();
   // keep message boards' scroll state across resizes
   boards.forEach((b, i) => { const o = oldBoards[i];
     if (o && o.kind === b.kind) Object.assign(b, { text: o.text, mode: o.mode,
@@ -1155,6 +1151,13 @@ function buildCity() {
     }
   }
 
+  // rooftops for cameo events (#19); after every sign is placed, so none of them count as free roof
+  midRoofs = buildings.filter(b => b.w >= 40 && b.x > 0 && b.x + b.w < WW)
+    .map(b => ({ left: b.x, right: b.x + b.w, cx: Math.round(b.x + b.w / 2), top: Math.round(b.top - 4) }));
+  // actual extents of landmarks and signs (the placement spans above carry extra spacing)
+  roofBlockers = [[cx - 8, cx + cw + 8], [lx - 3, lx + lw + 3]]
+    .concat(boards.filter(b => b.kind === 'msg').map(b => [b.x - 4, b.x + b.w + 4]))
+    .concat(neonSigns.map(n => [n.x - 2, n.x + n.w + 2]));
   cityLayers.push({ canvas: mid, depth: 0.4, clock: { x: clockX, y: clockY, r: clockR } });
 
   // --- near layer: dark foreground rooftops (fastest parallax) ---
@@ -2099,26 +2102,38 @@ function readSecretWords(e) {
 // impressed by the fireworks, lets out a little burnination and leaves.
 // Random visits (never during Godzilla or a ninja duel), or type BURNINATE.
 const TROGDOR_LINES = [[1.0, 4.4, 'All these fireworks, yet no burnination?'], [4.9, 7.4, 'Not impressed']];
-const TROGDOR_MOUTH = [46, 17];          // sprite pixel the bubble points at (facing right)
+const TROGDOR_MOUTH = [144, 62];         // sprite pixel the bubble points at (facing right)
 const TROGDOR_IN = 0.6, TROGDOR_BURN = 7.7, TROGDOR_OUT = 8.6, TROGDOR_END = 9.4;
 let trogdor = null;
 let midRoofs = [], roofBlockers = [];    // background rooftops + landmark/sign spans, set in buildCity
 loadSprite('trogdor');
 addSecretWord('BURNINATE', () => requestEvent('trogdor'));
 
-const trogdorScale = () => (W >= 1200 ? 2 : 1);
+// The sprite is drawn at 2x detail and shown at half size: high-DPI screens get every pixel.
+const trogdorScale = () => 0.5;
 // A free rooftop inside the visible part of the town, if possible.
+// The fit is judged by the central footprint (legs and belly, ~55% of the
+// sprite); tail and arm may hang over the roof edge but never over a sign.
+// Background roofs are preferred; the foreground roofs (no signs there) are
+// the fallback, which matters on phones where signs cover most of the skyline.
 function pickVisibleRoof(width, allowOffscreen) {
-  const fits = midRoofs.filter(r => r.right - r.left >= width * 0.6 &&
-    roofBlockers.every(([a, b]) => r.cx + width / 2 < a || r.cx - width / 2 > b));
+  const foot = width * 0.55;
+  const mid = midRoofs.filter(r => r.right - r.left >= width * 0.35 &&
+    roofBlockers.every(([a, b]) => r.cx + foot / 2 < a || r.cx - foot / 2 > b))
+    .map(r => ({ ...r, layer: 'mid' }));
+  const near = ninjaRoofs.filter(r => r.right - r.left >= width * 0.35)
+    .map(r => ({ left: r.left, right: r.right, cx: Math.round((r.left + r.right) / 2), top: r.y, layer: 'near' }));
+  const inView = r => r.cx - width * 0.45 > camX + 4 && r.cx + width * 0.45 < camX + W - 4 &&
+    r.top > camY + H * 0.25 && r.top < camY + H * 0.95;
+  const seenMid = mid.filter(inView), seenNear = near.filter(inView);
+  if (seenMid.length) return pick(seenMid);
+  if (seenNear.length) return pick(seenNear);
+  const fits = mid.concat(near);
   if (!fits.length) return null;
-  const seen = fits.filter(r => r.cx - width / 2 > camX + 8 && r.cx + width / 2 < camX + W - 8 &&
-    r.top > camY + H * 0.25 && r.top < camY + H * 0.9);
-  if (seen.length) return pick(seen);
   if (!allowOffscreen) return null;
-  // typed request, nothing fully in view (narrow phone): the roof nearest the middle
-  const mid = camX + W / 2;
-  return fits.reduce((best, r) => Math.abs(r.cx - mid) < Math.abs(best.cx - mid) ? r : best);
+  // typed request, nothing fully in view: the roof nearest the middle
+  const centre = camX + W / 2;
+  return fits.reduce((best, r) => Math.abs(r.cx - centre) < Math.abs(best.cx - centre) ? r : best);
 }
 // Started by the event director; false if the sprite or a roof in view is
 // missing (a random visit then lets another event play; a typed one insists).
@@ -2272,9 +2287,9 @@ registerEvent('ninjas', startNinjaDuel, () => !!ninjaDuel);
 registerEvent('trogdor', startTrogdor, () => !!trogdor);
 registerEvent('delorean', startDelorean, () => !!delorean);
 
-// Called between the background and foreground layers (offX/offY = layer offset).
-function drawTrogdor(offX, offY) {
-  if (!trogdor || !sprites.trogdor) return;
+// Called after the layer he stands on (offX/offY = that layer's offset).
+function drawTrogdor(offX, offY, layer) {
+  if (!trogdor || !sprites.trogdor || trogdor.roof.layer !== layer) return;
   const sp = sprites.trogdor, s = trogdorScale(), a = trogdor.age, { roof, facing } = trogdor;
   const alpha = Math.max(0, Math.min(1, a / TROGDOR_IN, (TROGDOR_END - a) / (TROGDOR_END - TROGDOR_OUT)));
   const talking = TROGDOR_LINES.some(([t0, t1]) => a >= t0 && a < t1) || (a >= TROGDOR_BURN && a < TROGDOR_BURN + 0.5);
@@ -2282,7 +2297,8 @@ function drawTrogdor(offX, offY) {
   const bob = Math.round(Math.sin(a * 2.4));
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = s < 1;            // smooth when scaling the 2x crayon art down
+  ctx.imageSmoothingQuality = 'high';
   ctx.translate(Math.round(roof.cx + offX), Math.round(roof.top + offY) + bob);
   ctx.scale(facing * s, s);
   ctx.drawImage(sp.frames[frame], -sp.anchor[0], -sp.anchor[1] - 1);
@@ -2293,9 +2309,11 @@ function drawTrogdorBubble() {
   if (!trogdor || !sprites.trogdor) return;
   const line = TROGDOR_LINES.find(([t0, t1]) => trogdor.age >= t0 && trogdor.age < t1);
   if (!line) return;
-  const [mx, my] = trogdorMouth();
+  // above the whole sprite (his eyes float over his head), tail over the mouth side
+  const [mx] = trogdorMouth();
+  const top = trogdor.roof.top - (sprites.trogdor.anchor[1] + 1) * trogdorScale();
   const dot = Math.max(1, Math.round(Math.min(W, H) / 450));
-  drawSpeechBubble(line[2], mx, my - 2, dot, camX + 6, camX + W - 6);
+  drawSpeechBubble(line[2], mx, top - 2, dot, camX + 6, camX + W - 6);
 }
 
 /* --------------------------------------------------------------- render --- */
@@ -2367,7 +2385,8 @@ function render(now, dt) {
     const offX = -Math.round(camXr * k), offY = -Math.round(camYr * k);
     ctx.drawImage(L.canvas, drift + offX, offY);
     if (L.clock) drawClockHands(L.clock, drift + offX, t, offY);
-    if (L.clock) drawTrogdor(drift + offX, offY);    // mid layer: behind the foreground roofs
+    if (L.clock) drawTrogdor(drift + offX, offY, 'mid');   // behind the foreground roofs
+    if (L === cityLayers[cityLayers.length - 1]) drawTrogdor(drift + offX, offY, 'near');
     if (L.clock) drawDelorean(drift + offX, offY);
   });
 
