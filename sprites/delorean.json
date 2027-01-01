@@ -1,0 +1,103 @@
+{
+  "name": "delorean",
+  "width": 56,
+  "height": 20,
+  "anchor": [
+    28,
+    19
+  ],
+  "palette": {
+    ".": null,
+    "k": "#121419",
+    "S": "#b9c0ca",
+    "s": "#808894",
+    "H": "#eef1f5",
+    "b": "#25282f",
+    "g": "#263650",
+    "G": "#6a88b8",
+    "h": "#a3a9b3",
+    "y": "#fff1bf",
+    "r": "#d4342b",
+    "o": "#c8752f",
+    "w": "#f1f1ee",
+    "e": "#8fdcff",
+    "E": "#ffffff"
+  },
+  "frames": [
+    {
+      "name": "drive 1",
+      "rows": [
+        "........................................................",
+        "........................................................",
+        ".......................kkkkkkkkkkk......................",
+        "......................kHHHHHHHHHSSkkk..............kk...",
+        ".....................kSgggSgggggSSSSSkkkk.........kwwk..",
+        "....................kSgGggSgGgggggbSSbSSSkkk.....kwwwwk.",
+        "................kkkkSgGgggSggggggggbSSbSbSSSkkkkkkwwwwk.",
+        "...........kkkkkSSSSggggggSgggggggggSSSSSbSbSSSooowwwwk.",
+        ".....kkkkkkSSSSHHHHSSSSSSSsSSSSSSSSSSSsSSSSSbSbSSSSSSSSk",
+        ".kkkkSSHHHHHHHHSSSSSSSSSSSsSSSSSSSSSSSsSSSSSSSSbSSSSSSrk",
+        "kyyHHHHSSSSSSSSSSSSSSSSSSSsSSSSSSSSbSSsSSSSSSSSSSSSSSSrk",
+        "kyySSSSSSSSSSSSSSSSSSSSSSSSsSSSSSSSSSSsSSSSSSSSSSSSSSSrk",
+        "kSbbbbbbbbbbbbbbbbbbbbbbbbbsbbbbbbbbbbsbbbbbbbbbbbbbbbbk",
+        "kSsssssssskkkssssssssssssssssssssssssssssssskkkssooooosk",
+        "kSssssssskkkkkssssssssssssssssssssssssssssskkkkksssssssk",
+        ".kkkkkkkkkhhkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkhhkkkkkkkkk.",
+        "........kkhhhkk...........................kkhhhkk.......",
+        "........kkkhhkk...........................kkkhhkk.......",
+        ".........kkkkk.............................kkkkk........",
+        "..........kkk...............................kkk........."
+      ]
+    },
+    {
+      "name": "drive 2",
+      "rows": [
+        "........................................................",
+        "........................................................",
+        ".......................kkkkkkkkkkk......................",
+        "......................kHHHHHHHHHSSkkk..............kk...",
+        ".....................kSgggSgggggSSSSSkkkk.........kwwk..",
+        "....................kSgGggSgGgggggbSSbSSSkkk.....kwwwwk.",
+        "................kkkkSgGgggSggggggggbSSbSbSSSkkkkkkwwwwk.",
+        "...........kkkkkSSSSggggggSgggggggggSSSSSbSbSSSooowwwwk.",
+        ".....kkkkkkSSSSHHHHSSSSSSSsSSSSSSSSSSSsSSSSSbSbSSSSSSSSk",
+        ".kkkkSSHHHHHHHHSSSSSSSSSSSsSSSSSSSSSSSsSSSSSSSSbSSSSSSrk",
+        "kyyHHHHSSSSSSSSSSSSSSSSSSSsSSSSSSSSbSSsSSSSSSSSSSSSSSSrk",
+        "kyySSSSSSSSSSSSSSSSSSSSSSSSsSSSSSSSSSSsSSSSSSSSSSSSSSSrk",
+        "kSbbbbbbbbbbbbbbbbbbbbbbbbbsbbbbbbbbbbsbbbbbbbbbbbbbbbbk",
+        "kSsssssssskkkssssssssssssssssssssssssssssssskkkssooooosk",
+        "kSssssssskkkkkssssssssssssssssssssssssssssskkkkksssssssk",
+        ".kkkkkkkkkkhhkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkhhkkkkkkkk.",
+        "........kkhhhkk...........................kkhhhkk.......",
+        "........kkhhkkk...........................kkhhkkk.......",
+        ".........kkkkk.............................kkkkk........",
+        "..........kkk...............................kkk........."
+      ]
+    },
+    {
+      "name": "charge",
+      "rows": [
+        ".........................E....ee........................",
+        ".......................ee.e.ee..e................E....e.",
+        "......................ekkkkekkkkke..............e.ee.e..",
+        "......................kHHHHHHHHHSSkkk..........e...ke...",
+        ".....................kSgggSgggggSSSSSkkkk.....e...kwwk..",
+        ".............e......kSgGggSgGgggggbSSbSSSkkk.....kwwwwk.",
+        "........E...e...kkkkSgGgggSggggggggbSSbSbSSSkkkkkkwwwwk.",
+        "......ee.e.ekkkkSSSSggggggSgggggggggSSSSSbSbSSSooowwwwk.",
+        ".....ekkkkeSSSSHHHHSSSSSSSsSSSSSSSSSSSsSSSSSbSbSSSSSSSSk",
+        ".kkkkSSHHHHHHHHSSSSSSSSSSSsSSSSSSSSSSSsSSSSSSSSbSSSSSSrk",
+        "kyyHHHHSSSSSSSSSSSSSSSSSSSsSSSSSSSSbSSsSSSSSSSSSSSSSSSrk",
+        "kyySSSSSSSSSSSSSSSSSSSSSSSSsSSSSSSSSSSsSSSSSSSSSSSSSSSrk",
+        "kSbbbbbbbbbbbbbbbbbbbbbbbbbsbbbbbbbbbbsbbbbbbbbbbbbbbbbk",
+        "kSsssssssskkkssssssssssssssssssssssssssssssskkkssooooosk",
+        "kSssssssskkkkkssssssssssssssssssssssssssssskkkkksssssssk",
+        ".kkkkkkkkkhhkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkhhkkkkkkkkk.",
+        "........kkhhhkk...........................kkhhhkk.......",
+        "........kkkhhkk...........................kkkhhkk.......",
+        ".........kkkkk.............................kkkkk........",
+        "..........kkk...............................kkk........."
+      ]
+    }
+  ]
+}
