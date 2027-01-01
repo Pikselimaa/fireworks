@@ -1112,6 +1112,10 @@ function buildCity() {
     mc.fillRect(bx - 4, by - 4, bbW + 8, bbH + 8);
     boards.push(newBoard('msg', { x: bx, y: by, w: bbW, h: bbH }, color));
   });
+  // rooftops for cameo events (#19); landmark/sign spans are checked per footprint
+  midRoofs = buildings.filter(b => b.w >= 40 && b.x > 0 && b.x + b.w < WW)
+    .map(b => ({ left: b.x, right: b.x + b.w, cx: Math.round(b.x + b.w / 2), top: Math.round(b.top - 4) }));
+  roofBlockers = occupied.slice();
   // keep message boards' scroll state across resizes
   boards.forEach((b, i) => { const o = oldBoards[i];
     if (o && o.kind === b.kind) Object.assign(b, { text: o.text, mode: o.mode,
@@ -1195,7 +1199,6 @@ function buildCity() {
       ninjaDuel.roof = roof;
     } else {
       ninjaDuel = null;
-      ninjaDelay = rand(120, 300);
     }
   }
 }
@@ -1572,21 +1575,13 @@ const GODZILLA_HELLO = 7.5;
 const GODZILLA_GOODBYE = 15;
 const GODZILLA_EXIT = 22;
 const GODZILLA_MIDNIGHT_LEAD = 8;
-const GODZILLA_NEW_YEAR_PERIOD = 60;
 let godzillaAge = Infinity;
-let godzillaDelay = 0;
-let godzillaNewYearsDay;
 let godzillaRequested = false;
 
 function godzillaVisitAge(t, dt) {
   const requested = godzillaRequested;
   godzillaRequested = false;
   const newYearsDay = isNewYearsDay(t);
-  if (newYearsDay !== godzillaNewYearsDay) {
-    godzillaNewYearsDay = newYearsDay;
-    godzillaDelay = newYearsDay ? 0 : rand(180, 480);
-    if (newYearsDay) godzillaAge = Infinity;
-  }
 
   const seconds = t.hour * 3600 + t.minute * 60 + t.second + (t.ms % 1000) / 1000;
   let midnightAge = Infinity;
@@ -1595,20 +1590,14 @@ function godzillaVisitAge(t, dt) {
 
   if (midnightAge >= 0 && midnightAge < GODZILLA_EXIT) {
     godzillaAge = Infinity;
-    godzillaDelay = 0;
     return midnightAge;
   }
 
+  // Other visits are started by the event director (shared cooldown) or by
+  // typing GODZILLA; never just before the midnight crossing.
   godzillaAge += dt;
-  godzillaDelay -= dt;
-  const betweenMidnightVisits = midnightAge >= GODZILLA_EXIT && midnightAge < GODZILLA_NEW_YEAR_PERIOD;
   const beforeMidnightVisit = midnightAge >= -GODZILLA_EXIT && midnightAge < 0;
-  const startManual = requested && godzillaAge >= GODZILLA_EXIT;
-  const startAutomatic = godzillaDelay <= 0 && !betweenMidnightVisits;
-  if (!beforeMidnightVisit && (startManual || startAutomatic)) {
-    godzillaAge = 0;
-    godzillaDelay = newYearsDay ? GODZILLA_NEW_YEAR_PERIOD : rand(180, 480);
-  }
+  if (!beforeMidnightVisit && requested && godzillaAge >= GODZILLA_EXIT) godzillaAge = 0;
   return godzillaAge;
 }
 
@@ -1823,7 +1812,6 @@ ninjaCanvas.width = NINJA_ROOF_UNITS + 2 * NINJA_MARGIN;
 ninjaCanvas.height = 66;
 const ninjaCtx = ninjaCanvas.getContext('2d');
 ninjaCtx.translate(NINJA_MARGIN, 0);
-let ninjaDelay = rand(20, 60);
 let ninjaDuel = null;
 
 // Choreography keyframes: time, roof position, lift, facing, run, crouch,
@@ -1947,21 +1935,19 @@ function selectNinjaRoof() {
   return roofs.length ? pick(roofs) : null;
 }
 
+// Started by the event director; false if there is no roof wide enough.
+function startNinjaDuel() {
+  const roof = selectNinjaRoof();
+  if (!roof) return false;
+  ninjaDuel = { roof, age: 0 };
+  return true;
+}
+
 function drawRooftopDuel(now, dt) {
-  if (!ninjaDuel) {
-    ninjaDelay -= dt;
-    if (ninjaDelay > 0) return;
-    const roof = selectNinjaRoof();
-    if (!roof) {
-      ninjaDelay = rand(120, 300);
-      return;
-    }
-    ninjaDuel = { roof, age: 0 };
-  }
+  if (!ninjaDuel) return;
   const { roof, age } = ninjaDuel;
   if (age >= NINJA_DURATION) {
     ninjaDuel = null;
-    ninjaDelay = rand(120, 300);
     return;
   }
 
@@ -1981,6 +1967,217 @@ function drawRooftopDuel(now, dt) {
   ctx.drawImage(ninjaCanvas, left, roof.y - height, width, height);
   ctx.restore();
   ninjaDuel.age += dt;
+}
+
+/* ========================================================= EVENT DIRECTOR == */
+// The easter eggs (Godzilla's random visits, ninja duels, Trogdor, ...) share
+// one cooldown so the city never gets crowded: after any event ends the town
+// waits a random 3-8 min, then plays one random event. Only one at a time.
+// Typed words (GODZILLA, BURNINATE) play as soon as the stage is free.
+// Godzilla's Helsinki-midnight crossing stays scheduled at 00:00.
+const EVENT_COOLDOWN = () => rand(180, 480);
+const stageEvents = {};       // name -> { start(requested) -> bool, active() -> bool }
+const eggs = { onStage: null, cooldown: EVENT_COOLDOWN(), requests: [] };
+function registerEvent(name, start, active) { stageEvents[name] = { start, active }; }
+function requestEvent(name) { if (!eggs.requests.includes(name)) eggs.requests.push(name); }
+function updateDirector(dt) {
+  const playing = Object.keys(stageEvents).find(n => stageEvents[n].active());
+  if (playing) { eggs.onStage = playing; return; }
+  if (eggs.onStage) {                          // an event just ended
+    eggs.onStage = null;
+    eggs.cooldown = EVENT_COOLDOWN();
+  }
+  while (eggs.requests.length) {
+    if (stageEvents[eggs.requests.shift()]?.start(true)) return;
+  }
+  eggs.cooldown -= dt;
+  if (eggs.cooldown > 0) return;
+  const names = Object.keys(stageEvents);
+  for (let i = names.length - 1; i > 0; i--) {        // fair shuffle: every egg equally likely
+    const j = Math.floor(Math.random() * (i + 1));
+    [names[i], names[j]] = [names[j], names[i]];
+  }
+  if (!names.some(n => stageEvents[n].start(false))) eggs.cooldown = rand(30, 60);   // nothing fit, retry
+}
+
+/* --------------------------------------------------------------- sprites -- */
+// Pixel sprites from sprites/*.json (drawn with tools/pixel): a palette of
+// single characters and one string per pixel row, pre-rendered per frame.
+const sprites = {};
+function loadSprite(name) {
+  return fetch(`sprites/${name}.json`)
+    .then(r => r.ok ? r.json() : Promise.reject(new Error(r.status)))
+    .then(j => {
+      const frames = j.frames.map(f => {
+        const c = document.createElement('canvas');
+        c.width = j.width; c.height = j.height;
+        const x = c.getContext('2d');
+        f.rows.forEach((row, y) => [...row].forEach((k, col) => {
+          if (j.palette[k]) { x.fillStyle = j.palette[k]; x.fillRect(col, y, 1, 1); }
+        }));
+        return c;
+      });
+      return (sprites[name] = { ...j, frames });
+    })
+    .catch(() => null);   // static/offline hosting: the event simply never shows
+}
+
+// Speech bubble in the same style as Godzilla's, with the LED font: word
+// wrapped, tail pointing at (tipX, tipY), kept between minX and maxX.
+function wrapText(text, maxChars) {
+  const lines = [];
+  for (const word of text.split(' ')) {
+    const last = lines[lines.length - 1];
+    if (last !== undefined && (last + ' ' + word).length <= maxChars) lines[lines.length - 1] = last + ' ' + word;
+    else lines.push(word);
+  }
+  return lines;
+}
+function drawSpeechBubble(text, tipX, tipY, dot, minX, maxX, maxChars = 18) {
+  const lines = wrapText(text.toUpperCase(), maxChars);
+  const pad = 4, tail = 6;
+  const w = Math.max(...lines.map(l => l.length)) * 6 - 1 + pad * 2;   // in font pixels
+  const h = lines.length * 9 - 2 + pad * 2;
+  const x = Math.round(Math.max(minX, Math.min(maxX - w * dot, tipX - w * dot * 0.35)));
+  const y = Math.round(tipY - (h + tail) * dot);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(dot, dot);
+  ctx.fillStyle = '#fff4dc';
+  ctx.fillRect(2, 0, w - 4, h);
+  ctx.fillRect(1, 1, w - 2, h - 2);
+  ctx.fillRect(0, 2, w, h - 4);
+  const tip = Math.max(2, Math.min(w - 2, Math.round((tipX - x) / dot)));
+  const base = Math.max(3, Math.min(w - 9, tip - 3));
+  for (let row = 0; row < tail; row++) {                  // tail narrowing toward the speaker
+    const k = row / (tail - 1);
+    const from = Math.round(base + (tip - base) * k);
+    ctx.fillRect(from, h + row, Math.max(1, Math.round(6 * (1 - k))), 1);
+  }
+  ctx.fillStyle = '#151d38';
+  lines.forEach((line, i) => {
+    let cx = pad;
+    for (const ch of line) {
+      const glyph = FONT[ch] || FONT[' '];
+      for (let col = 0; col < 5; col++) for (let row = 0; row < 7; row++) {
+        if (glyph[col] & (1 << row)) ctx.fillRect(cx + col, pad + i * 9 + row, 1, 1);
+      }
+      cx += 6;
+    }
+  });
+  ctx.restore();
+}
+
+// Typed easter-egg words. A key that continues a started word is swallowed,
+// so e.g. the T in BURNINATE doesn't open the message box.
+const secretWords = [];
+function addSecretWord(word, onMatch) { secretWords.push({ word, onMatch, at: 0, time: 0 }); }
+function readSecretWords(e) {
+  if (e.repeat || e.key === 'Shift') return false;
+  let swallowed = false;
+  for (const w of secretWords) {
+    if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) { w.at = 0; continue; }
+    if (e.timeStamp - w.time > 2000) w.at = 0;
+    w.time = e.timeStamp;
+    const key = e.key.toUpperCase();
+    if (key === w.word[w.at]) {
+      if (w.at > 0) swallowed = true;
+      if (++w.at === w.word.length) { w.at = 0; w.onMatch(); }
+    } else {
+      w.at = key === w.word[0] ? 1 : 0;
+    }
+  }
+  return swallowed;
+}
+
+/* ---------------------------------------------------------------- trogdor -- */
+// #19: Trogdor the Burninator perches on a background rooftop, is not
+// impressed by the fireworks, lets out a little burnination and leaves.
+// Random visits (never during Godzilla or a ninja duel), or type BURNINATE.
+const TROGDOR_LINES = [[1.0, 4.4, 'All these fireworks, yet no burnination?'], [4.9, 7.4, 'Not impressed']];
+const TROGDOR_MOUTH = [46, 17];          // sprite pixel the bubble points at (facing right)
+const TROGDOR_IN = 0.6, TROGDOR_BURN = 7.7, TROGDOR_OUT = 8.6, TROGDOR_END = 9.4;
+let trogdor = null;
+let midRoofs = [], roofBlockers = [];    // background rooftops + landmark/sign spans, set in buildCity
+loadSprite('trogdor');
+addSecretWord('BURNINATE', () => requestEvent('trogdor'));
+
+const trogdorScale = () => (W >= 1200 ? 2 : 1);
+// A free rooftop inside the visible part of the town, if possible.
+function pickVisibleRoof(width, allowOffscreen) {
+  const fits = midRoofs.filter(r => r.right - r.left >= width * 0.6 &&
+    roofBlockers.every(([a, b]) => r.cx + width / 2 < a || r.cx - width / 2 > b));
+  if (!fits.length) return null;
+  const seen = fits.filter(r => r.cx - width / 2 > camX + 8 && r.cx + width / 2 < camX + W - 8 &&
+    r.top > camY + H * 0.25 && r.top < camY + H * 0.9);
+  if (seen.length) return pick(seen);
+  if (!allowOffscreen) return null;
+  // typed request, nothing fully in view (narrow phone): the roof nearest the middle
+  const mid = camX + W / 2;
+  return fits.reduce((best, r) => Math.abs(r.cx - mid) < Math.abs(best.cx - mid) ? r : best);
+}
+// Started by the event director; false if the sprite or a roof in view is
+// missing (a random visit then lets another event play; a typed one insists).
+function startTrogdor(requested) {
+  if (!sprites.trogdor) return false;
+  const roof = pickVisibleRoof(sprites.trogdor.width * trogdorScale(), requested);
+  if (!roof) return false;
+  trogdor = { roof, age: 0, facing: roof.cx > camX + W / 2 ? -1 : 1 };
+  return true;
+}
+function updateTrogdor(dt, godzilla) {
+  if (!trogdor) return;
+  const before = trogdor.age;
+  trogdor.age += dt;
+  if (godzilla && trogdor.age < TROGDOR_OUT) trogdor.age = TROGDOR_OUT;   // make way for the big guy
+  if (before < TROGDOR_BURN && trogdor.age >= TROGDOR_BURN && !godzilla) trogdorBurninate();
+  if (trogdor.age >= TROGDOR_END) trogdor = null;
+}
+function trogdorMouth() {
+  const sp = sprites.trogdor, s = trogdorScale(), { roof, facing } = trogdor;
+  return [roof.cx + (TROGDOR_MOUTH[0] - sp.anchor[0]) * s * facing,
+          roof.top - (sp.anchor[1] + 1 - TROGDOR_MOUTH[1]) * s];
+}
+// A short flame from the mouth, made of ordinary firework particles.
+function trogdorBurninate() {
+  const [mx, my] = trogdorMouth(), f = trogdor.facing;
+  for (let i = 0; i < 26; i++) {
+    spawnParticle({ x: mx, y: my, vx: f * rand(1.4, 3.2), vy: rand(-1.2, 0.2), life: 0, maxLife: rand(0.35, 0.8),
+      size: rand(1.5, 3), color: pick(['#ff8a1f', '#ffe14d', '#ff5a1f', '#fff2c9']),
+      grav: -0.03, drag: 0.93, trail: 2, kind: 0, flicker: 0.5 });
+  }
+  playSound('whoosh', 0.35, rand(1.3, 1.5));
+}
+let godzillaOnStage = false;   // set each frame in render()
+registerEvent('godzilla', () => { godzillaRequested = true; return true; },
+  () => godzillaOnStage || godzillaRequested);
+registerEvent('ninjas', startNinjaDuel, () => !!ninjaDuel);
+registerEvent('trogdor', startTrogdor, () => !!trogdor);
+
+// Called between the background and foreground layers (offX/offY = layer offset).
+function drawTrogdor(offX, offY) {
+  if (!trogdor || !sprites.trogdor) return;
+  const sp = sprites.trogdor, s = trogdorScale(), a = trogdor.age, { roof, facing } = trogdor;
+  const alpha = Math.max(0, Math.min(1, a / TROGDOR_IN, (TROGDOR_END - a) / (TROGDOR_END - TROGDOR_OUT)));
+  const talking = TROGDOR_LINES.some(([t0, t1]) => a >= t0 && a < t1) || (a >= TROGDOR_BURN && a < TROGDOR_BURN + 0.5);
+  const frame = talking && Math.floor(a * 7) % 2 ? 1 : 0;
+  const bob = Math.round(Math.sin(a * 2.4));
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(Math.round(roof.cx + offX), Math.round(roof.top + offY) + bob);
+  ctx.scale(facing * s, s);
+  ctx.drawImage(sp.frames[frame], -sp.anchor[0], -sp.anchor[1] - 1);
+  ctx.restore();
+}
+// World space, on top of everything.
+function drawTrogdorBubble() {
+  if (!trogdor || !sprites.trogdor) return;
+  const line = TROGDOR_LINES.find(([t0, t1]) => trogdor.age >= t0 && trogdor.age < t1);
+  if (!line) return;
+  const [mx, my] = trogdorMouth();
+  const dot = Math.max(1, Math.round(Math.min(W, H) / 450));
+  drawSpeechBubble(line[2], mx, my - 2, dot, camX + 6, camX + W - 6);
 }
 
 /* --------------------------------------------------------------- render --- */
@@ -2018,6 +2215,9 @@ function drawClockHands(clock, drift, t, dy = 0) {
 function render(now, dt) {
   const t = helsinkiNow();
   const godzilla = godzillaPose(godzillaVisitAge(t, dt));
+  godzillaOnStage = !!godzilla;
+  updateDirector(dt);
+  updateTrogdor(dt, godzilla);
   // sky gradient (subtle, static)
   const sky = ctx.createLinearGradient(0, 0, 0, H);
   sky.addColorStop(0, '#05060f');
@@ -2048,6 +2248,7 @@ function render(now, dt) {
     const offX = -Math.round(camXr * k), offY = -Math.round(camYr * k);
     ctx.drawImage(L.canvas, drift + offX, offY);
     if (L.clock) drawClockHands(L.clock, drift + offX, t, offY);
+    if (L.clock) drawTrogdor(drift + offX, offY);    // mid layer: behind the foreground roofs
   });
 
   ctx.save();
@@ -2104,6 +2305,7 @@ function render(now, dt) {
   // LED boards + neon on top (physical signs, glow steadily)
   boards.forEach(b => drawBoard(b, now));
   drawNeon(now);
+  drawTrogdorBubble();
   ctx.restore();
   updateHud(t);
   if (composeOpen) drawPreview(now);
@@ -2159,7 +2361,7 @@ function readGodzillaKey(e) {
   godzillaPrefix++;
   if (godzillaPrefix === GODZILLA_SEQUENCE.length) {
     godzillaPrefix = 0;
-    if (godzillaAge >= GODZILLA_EXIT) godzillaRequested = true;
+    requestEvent('godzilla');
   }
 }
 
@@ -2176,6 +2378,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('keydown', e => {
   if (composeOpen) { if (e.key === 'Escape') closeCompose(); return; }
   readGodzillaKey(e);
+  if (readSecretWords(e)) return;
   if (e.key === 't' || e.key === 'T' || e.key === 'Enter') {
     e.preventDefault();   // don't type the 't' into the freshly focused input
     openCompose();
