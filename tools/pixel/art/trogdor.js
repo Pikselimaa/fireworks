@@ -75,7 +75,21 @@ function hatch(key, light, dark, seed) {       // crayon streaks inside an area
     else if (dark && stripe === 3 && rnd() < 0.22) g[y][x] = dark;
   }
 }
-const isBody = (x, y) => ['g', 'h', 'G'].includes(t.get(x, y));
+// Fill empty pixels that can't be reached from outside the sprite (holes left
+// where a polygon outline crosses itself).
+function fillHoles(key) {
+  const g = t.grid, seen = g.map(r => r.map(() => false)), stack = [];
+  for (let x = 0; x < W; x++) stack.push([x, 0], [x, H - 1]);
+  for (let y = 0; y < H; y++) stack.push([0, y], [W - 1, y]);
+  while (stack.length) {
+    const [x, y] = stack.pop();
+    if (x < 0 || y < 0 || x >= W || y >= H || seen[y][x] || g[y][x] !== '.') continue;
+    seen[y][x] = true;
+    stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (g[y][x] === '.' && !seen[y][x]) g[y][x] = key;
+}
+const isBody = (x, y) => ['g', 'h', 'G'].includes(t.get(Math.round(x), Math.round(y)));
 // Top edge of the body at sprite column x, searching down from y0.
 function topEdge(x, y0) {
   for (let y = y0; y < H; y++) if (isBody(x, y)) return y;
@@ -85,20 +99,37 @@ function topEdge(x, y0) {
 // ---- the drawing ------------------------------------------------------------------
 // tall S: hump at the top left, chest ~18 units thick, lower bowl swinging out
 // under the snout (outer edge x~68), tail sweeping left to a point
-const SPINE = [[52, 30], [42, 26], [33, 27], [28, 34], [29, 45], [36, 54], [50, 60], [58, 68], [59, 80], [52, 90], [38, 96], [22, 97], [6, 95]];
-const girth = u => (u < 0.1 ? 7 : u < 0.7 ? 9 : 9 - (u - 0.7) / 0.3 * 8);
+const SPINE = [[52, 30], [42, 26], [33, 27], [29, 34], [30, 42], [37, 49], [49, 55], [57, 63], [59, 76], [53, 89], [38, 96], [22, 97], [6, 95]];
+// neck 7, chest 9, slimmer middle stroke (opens the lower counter), full bowl, tapering tail
+const girth = u => (u < 0.1 ? 7 : u < 0.3 ? 9 : u < 0.46 ? 9 - (u - 0.3) / 0.16 * 2 : u < 0.56 ? 7 + (u - 0.46) / 0.1 * 2 : u < 0.7 ? 9 : 9 - (u - 0.7) / 0.3 * 8);
 
 // Holly-leaf bat wings: an outline that alternates points and dips along
 // both edges (design units), plus a couple of dark ribs from the stalk.
-const WING_A = [[30, 16], [25.5, 15.2], [21, 17.5], [18, 14.2], [10, 13.5], [13.5, 10.5], [10.5, 6], [16, 7.2], [18, 2.5], [21.5, 6.5], [26.5, 2], [27, 8.5]];
-const WING_B = [[31, 16], [31.5, 9.5], [30, 3], [33.5, 4.2], [36.5, 0.5], [37.6, 4.6], [42.5, 5], [39.5, 8.6], [43.5, 13], [38.5, 12.2], [36.5, 15.5], [33.5, 13.8]];
-const RIBS = [[[30, 16], [10, 13.5]], [[30, 16], [18, 2.5]], [[31, 16], [36.5, 0.5]], [[31, 16], [43.5, 13]]];
+const WING_A = [[30, 16], [25.5, 15.2], [21.5, 17.6], [16.5, 12.2], [10, 13.5], [13.5, 10.5], [10.5, 6], [16, 7.2], [18, 2.5], [21.5, 6.5], [26.5, 2], [27, 8.5]];
+const WING_B = [[31, 16], [31.5, 9.5], [30, 3], [33.5, 4.2], [36.5, 0.5], [37.6, 4.6], [42.5, 5], [39.5, 8.6], [43.5, 13], [39.8, 10.4], [37, 16.2], [33.5, 13.8]];
+// Bat-wing scoops: insert a point pulled towards the wing's middle halfway
+// along every edge from a point to a dip, so the edges curve inwards.
+function scooped(outline, depth = 1.3) {
+  const cx = outline.reduce((a, p) => a + p[0], 0) / outline.length;
+  const cy = outline.reduce((a, p) => a + p[1], 0) / outline.length;
+  const out = [];
+  outline.forEach((p, i) => {
+    const q = outline[(i + 1) % outline.length];
+    out.push(p);
+    if (i < 2 || i > outline.length - 3) return;           // keep the edges near the stalk straight
+    const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2, d = Math.hypot(cx - mx, cy - my) || 1;
+    out.push([mx + (cx - mx) / d * depth, my + (cy - my) / d * depth]);
+  });
+  return out;
+}
+const RIBS = [[[30, 16], [10.5, 6]], [[30, 16], [18, 2.5]], [[31, 16], [36.5, 0.5]], [[31, 16], [42.5, 5]]];   // to the upper points, never across a notch
 
 function draw(talking) {
   t.clear();
   // wings on a short stalk from the shoulder near the hump
   pen([[31, 21], [30.5, 15]], 1.2, 'q');
-  poly(WING_A, 'p'); poly(WING_B, 'p');
+  poly(scooped(WING_A), 'p'); poly(scooped(WING_B), 'p');
+  fillHoles('p');
   hatch('p', 'P', 'q', 7);
   for (const rib of RIBS) pen(rib, 0.55, 'q');
   // the S body and the long crocodile head (upper jaw to x 72, slimmer lower jaw to x 70)
@@ -108,13 +139,15 @@ function draw(talking) {
   // tail ridges grow out of the tail's measured top edge: graduated, leaning right
   for (const [cx, h] of [[19, 6], [30, 7], [40, 9]]) {
     const bx = cx * K, edge = topEdge(bx, 80 * K);
-    t.polygon([[bx - 3.6 * K, edge + 3 * K], [bx + 1.8 * K, edge - h * K], [bx + 3.6 * K, edge + 3 * K]], 'g');
+    t.polygon([[bx - 4.6 * K, edge + 3 * K], [bx + 1.8 * K, edge - h * K], [bx + 4.4 * K, edge + 3 * K]], 'g');
   }
   // the beefy arm: a lumpy cloud, upper arm running back, forearm hanging to a fist
-  poly([[3, 30], [21, 29], [22, 37], [14, 41], [12, 50], [2, 51], [1, 38]], 'a');
-  for (const [x, y, r] of [[5, 29.5, 3], [10.5, 28, 3.2], [16, 28.5, 3], [20.5, 31, 2.8], [21, 36, 2.6],
-                           [15.5, 40, 2.8], [12, 45, 2.8], [1.8, 35, 2.6], [1.2, 41, 2.6], [1.8, 46.5, 2.6]]) disc(x, y, r, 'a');
-  for (const x of [2.8, 5.8, 8.8, 11.6]) disc(x, 51.8, 1.9, 'a');   // four finger bumps at the bottom
+  // upper arm runs back horizontally (y 28-40); the forearm (x 1-13) hangs from it,
+  // leaving an armpit notch at x 14-21, y 40-52
+  poly([[4, 30], [22, 29.5], [23, 37.5], [15, 39.5], [13.2, 41], [13, 51], [3, 51.5], [2.2, 38]], 'a');
+  for (const [x, y, r] of [[6, 29.5, 2.9], [11.5, 28.2, 3.1], [17, 28.6, 2.9], [21.6, 31, 2.6], [22, 35.6, 2.3],
+                           [17.5, 38.4, 1.8], [3.6, 34.5, 2.4], [3.2, 40.5, 2.4], [3.6, 46.2, 2.3], [12, 44, 1.7], [12.2, 48, 1.6]]) disc(x, y, r, 'a');
+  for (const x of [4, 7, 10, 12.6]) disc(x, 51.6, 1.6, 'a');        // four round finger bumps
   hatch('a', 'n', 'A', 3);
   // the mouth: a wedge open toward the front, paper-pale inside
   const drop = talking ? 2.5 : 0;
@@ -128,20 +161,19 @@ function draw(talking) {
   const along = (edge, x) => edge[0][1] + (edge[1][1] - edge[0][1]) * (x - edge[0][0]) / (edge[1][0] - edge[0][0]);
   t.line(...px(UP[0]), ...px(UP[1]), 'k'); t.line(...px(LO[0]), ...px(LO[1]), 'k');
   // teeth: thin outlined V's, three hanging from the top jaw, three up from the bottom
-  for (const x of [62.5, 66, 69.5]) {
+  for (const x of [63, 66, 69]) {
     const [bx, by] = px([x, along(UP, x)]);
-    t.line(bx - 2, by, bx, by + 4, 'k').line(bx, by + 4, bx + 2, by, 'k');
+    t.line(bx - 1, by, bx, by + 3, 'k').line(bx, by + 3, bx + 1, by, 'k');
   }
-  for (const x of [63.5, 67, 70]) {
+  for (const x of [64, 67, 70]) {
     const [bx, by] = px([x, along(LO, x)]);
-    t.line(bx - 2, by, bx, by - 4, 'k').line(bx, by - 4, bx + 2, by, 'k');
+    t.line(bx - 1, by, bx, by - 3, 'k').line(bx, by - 3, bx + 1, by, 'k');
   }
-  if (talking) { poly([[72.8, 31], [74, 32.3], [72.8, 33.5], [73.8, 34.6], [72.6, 35.6]], 'f'); poly([[72.8, 32.2], [73.4, 33], [72.8, 33.8]], 'F'); }
   // arm: muscle creases and the gaps between the fingers
   pen([[7, 33], [10.5, 35], [14, 34]], 0.45, 'A'); pen([[4, 40], [7, 42]], 0.45, 'A'); pen([[13, 37], [17, 36]], 0.45, 'A');
-  for (const x of [4.3, 7.3, 10.2]) pen([[x, 50.6], [x, 52.4]], 0.4, 'A');
+  for (const x of [5.5, 8.5, 11.3]) t.line(Math.round(x * K), Math.round(51 * K), Math.round(x * K), Math.round(53.2 * K), 'k');   // finger gaps
   // consummate v scales: thin, sparse, a little irregular
-  for (const [x, y] of [[27, 37], [32, 38.5], [36, 41], [26, 42.5], [30.5, 44], [35, 46.5], [28, 48.5], [33, 50.5], [37.5, 51.5], [30, 53.5]]) {
+  for (const [x, y] of [[27, 37.5], [32.5, 38], [36, 41.8], [25.5, 43], [31, 44.2], [34.5, 47.5], [28.5, 49.5], [33, 50.5], [37, 52.8], [30, 54]]) {
     if (!isBody(x * K, y * K)) continue;
     pen([[x - 1, y - 1.1], [x, y], [x + 1.1, y - 1.2]], 0.4, 'k');
   }
@@ -151,8 +183,8 @@ function draw(talking) {
   pen([[62, 12], [64, 17], [69.5, 10.5]], 0.6, 'k');
   // black stick legs with L feet pointing right
   for (const x of [25, 45]) {
-    pen([[x, 102], [x, 118.3], [x + 13, 118.3]], 1.3, 'x');
-    pen([[x, 102], [x, 118.3], [x + 13, 118.3]], 0.6, 'k');
+    pen([[x, 102], [x, 118.3], [x + 13, 118.3]], 1.5, 'x');
+    pen([[x, 102], [x, 118.3], [x + 13, 118.3]], 0.5, 'k');
   }
 }
 
