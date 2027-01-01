@@ -38,6 +38,17 @@ Sound starts after the first user gesture (browser autoplay policy).
   windows with faint glow, the Turku Cathedral (tower + clock + cross,
   nave, buttresses, gothic windows) and an LED building. Vantage is a
   mid-height (8th-floor) view over rooftops.
+- **Apartment life:** every window has an address
+  (`building-floor-apartment-window`, e.g. `B7-F2-A1-W0`) and an on/off state.
+  A fast **town clock** plays only the dark hours, 15:00 → 09:00, once every
+  20 real minutes (54×, derived from real time so all visitors share it).
+  Each apartment gets a household schedule per night (workers, families,
+  retirees, night owls, party-goers, after-party hosts, TVs/night shifts);
+  every night is a party night: midnight peak, after-parties winding down
+  02:00–05:00, never completely dark. A smoother keeps it calm (about one
+  switch per second citywide, no light shorter than 10 s). Tuning constants
+  are at the top of the *APARTMENT LIFE* section in `index.html`. The
+  cathedral clock, countdown board and midnight wall keep real time.
 - **14 classic firework patterns**, all procedurally varied (burst radius,
   gravity, drag, palette, flicker, trail length, star count):
   peony, chrysanthemum, willow, palm, crossette, ring,
