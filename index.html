@@ -2148,11 +2148,125 @@ function trogdorBurninate() {
   }
   playSound('whoosh', 0.35, rand(1.3, 1.5));
 }
+/* --------------------------------------------------------------- delorean -- */
+// #20: a DeLorean races in along the street from the right, has two things
+// to say, charges up and time-jumps away, leaving two fire trails that burn
+// out on the road. One of the shared-cooldown eggs; type OUTATIME to summon.
+const DELOREAN_LINES = [[2.5, 6.1, "Great Scott! There's a giant lizard walking towards the city."],
+                        [6.5, 9.6, 'We came too far! We need to go back to 2015!']];
+const DELOREAN_ARRIVE = 2.2, DELOREAN_CHARGE = 9.8, DELOREAN_JUMP = 11.2, DELOREAN_END = 16.5;
+const DELOREAN_WINDOW = [25, 5];         // driver's window (sprite px), where the bubble points
+let delorean = null;
+loadSprite('delorean');
+addSecretWord('OUTATIME', () => requestEvent('delorean'));
+
+const deloreanScale = () => (W >= 1200 ? 2 : 1);
+// Wheel line: the street in front of the background blocks.
+const streetY = () => Math.round(WH * HORIZON + WH * 0.05 + 18);
+const easeOut = x => 1 - (1 - x) ** 3;
+
+function startDelorean(requested) {
+  const sp = sprites.delorean;
+  if (!sp) return false;
+  const y = streetY(), s = deloreanScale();
+  if (!requested && (y < camY + 30 || y > camY + H - 10)) return false;   // street out of view
+  const x0 = camX + W + sp.anchor[0] * s + 10, xStop = Math.round(camX + W * 0.62);
+  delorean = { age: 0, x: x0, x0, xStop, y, jumpX: 0, sparks: 0 };
+  return true;
+}
+function updateDelorean(dt, godzilla) {
+  if (!delorean) return;
+  const d = delorean, before = d.age, s = deloreanScale();
+  d.age += dt;
+  if (godzilla && d.age < DELOREAN_CHARGE) d.age = DELOREAN_CHARGE;   // leave before the big guy arrives
+  const a = d.age;
+  if (a < DELOREAN_ARRIVE) {
+    d.x = d.x0 + (d.xStop - d.x0) * easeOut(a / DELOREAN_ARRIVE);
+  } else if (a < DELOREAN_CHARGE) {
+    d.x = d.xStop;
+  } else if (a < DELOREAN_JUMP) {                 // charge and accelerate to 88 mph
+    const t = (a - DELOREAN_CHARGE) / (DELOREAN_JUMP - DELOREAN_CHARGE);
+    d.x = d.xStop - W * 0.55 * t * t;            // constant acceleration over 55% of the view
+    d.sparks += dt;
+    while (d.sparks > 0.03) {                      // blue time-circuit sparks
+      d.sparks -= 0.03;
+      spawnParticle({ x: d.x + rand(-24, 24) * s, y: d.y - rand(2, 16) * s, vx: rand(-1, 1), vy: rand(-1.5, 0),
+        life: 0, maxLife: rand(0.15, 0.35), size: rand(1, 2), color: pick(['#8fdcff', '#ffffff', '#4fb8ff']),
+        grav: 0, drag: 0.9, trail: 2, kind: 0, flicker: 0.7 });
+    }
+  }
+  if (before < DELOREAN_JUMP && a >= DELOREAN_JUMP) {   // time jump: mild flash, then fire trails
+    d.jumpX = d.x;
+    for (let i = 0; i < 40; i++) {
+      const ang = rand(0, TAU), v = rand(1, 4);
+      spawnParticle({ x: d.x, y: d.y - 8 * s, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v * 0.6, life: 0,
+        maxLife: rand(0.2, 0.5), size: rand(1.5, 3), color: pick(['#ffffff', '#8fdcff', '#fff2c9']),
+        grav: 0, drag: 0.9, trail: 3, kind: 0 });
+    }
+    playSound('boom', 0.5, 1.1);
+    playSound('whoosh', 0.45, 1.4);
+  }
+  if (a >= DELOREAN_JUMP && a < DELOREAN_END) {         // the two trails keep burning, then die down
+    const burn = 1 - (a - DELOREAN_JUMP) / (DELOREAN_END - DELOREAN_JUMP);
+    const n = Math.random() < burn * 0.9 ? 2 : 0;
+    for (let i = 0; i < n; i++) {
+      const track = i % 2 ? 0 : -4 * s;
+      spawnParticle({ x: rand(d.jumpX, d.xStop), y: d.y + track, vx: rand(-0.2, 0.2), vy: rand(-1.2, -0.4),
+        life: 0, maxLife: rand(0.3, 0.7), size: rand(1.5, 2.6), color: pick(['#ff8a1f', '#ffe14d', '#ff5a1f']),
+        grav: -0.02, drag: 0.95, trail: 2, kind: 0, flicker: 0.5 });
+    }
+  }
+  if (a >= DELOREAN_END) delorean = null;
+}
+// Between the background and foreground layers (offX/offY = layer offset).
+function drawDelorean(offX, offY) {
+  if (!delorean || !sprites.delorean || delorean.age >= DELOREAN_JUMP) return;
+  const sp = sprites.delorean, d = delorean, a = d.age;
+  const grow = a < DELOREAN_ARRIVE ? 0.75 + 0.25 * easeOut(a / DELOREAN_ARRIVE) : 1;   // coming closer
+  const s = deloreanScale() * grow;
+  const charging = a >= DELOREAN_CHARGE;
+  const frame = charging && Math.floor(a * 14) % 2 ? 2 : Math.floor(Math.abs(d.x - d.x0) / 5) % 2;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(Math.round(d.x + offX), Math.round(d.y + offY));
+  ctx.scale(s, s);
+  ctx.drawImage(sp.frames[frame], -sp.anchor[0], -sp.anchor[1] - 1);
+  ctx.restore();
+}
+// World space: glowing tyre tracks after the jump, and the speech bubbles.
+function drawDeloreanOverlay() {
+  if (!delorean || !sprites.delorean) return;
+  const d = delorean, a = d.age, s = deloreanScale();
+  if (a >= DELOREAN_JUMP) {
+    const glow = Math.max(0, 1 - (a - DELOREAN_JUMP) / (DELOREAN_END - DELOREAN_JUMP));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (const track of [0, -4 * s]) {
+      ctx.strokeStyle = `rgba(255,140,40,${0.55 * glow})`;
+      ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.moveTo(d.jumpX, d.y + track); ctx.lineTo(d.xStop, d.y + track); ctx.stroke();
+      ctx.strokeStyle = `rgba(255,230,120,${0.8 * glow})`;
+      ctx.lineWidth = 1 * s;
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+  const line = DELOREAN_LINES.find(([t0, t1]) => a >= t0 && a < t1);
+  if (!line) return;
+  const sp = sprites.delorean;
+  const tipX = d.x + (DELOREAN_WINDOW[0] - sp.anchor[0]) * s, tipY = d.y - (sp.anchor[1] + 1 - DELOREAN_WINDOW[1]) * s;
+  const dot = Math.max(1, Math.round(Math.min(W, H) / 450));
+  drawSpeechBubble(line[2], tipX, tipY - 2, dot, camX + 6, camX + W - 6, 20);
+}
+
 let godzillaOnStage = false;   // set each frame in render()
 registerEvent('godzilla', () => { godzillaRequested = true; return true; },
   () => godzillaOnStage || godzillaRequested);
 registerEvent('ninjas', startNinjaDuel, () => !!ninjaDuel);
 registerEvent('trogdor', startTrogdor, () => !!trogdor);
+registerEvent('delorean', startDelorean, () => !!delorean);
 
 // Called between the background and foreground layers (offX/offY = layer offset).
 function drawTrogdor(offX, offY) {
@@ -2218,6 +2332,7 @@ function render(now, dt) {
   godzillaOnStage = !!godzilla;
   updateDirector(dt);
   updateTrogdor(dt, godzilla);
+  updateDelorean(dt, godzilla);
   // sky gradient (subtle, static)
   const sky = ctx.createLinearGradient(0, 0, 0, H);
   sky.addColorStop(0, '#05060f');
@@ -2249,6 +2364,7 @@ function render(now, dt) {
     ctx.drawImage(L.canvas, drift + offX, offY);
     if (L.clock) drawClockHands(L.clock, drift + offX, t, offY);
     if (L.clock) drawTrogdor(drift + offX, offY);    // mid layer: behind the foreground roofs
+    if (L.clock) drawDelorean(drift + offX, offY);
   });
 
   ctx.save();
@@ -2306,6 +2422,7 @@ function render(now, dt) {
   boards.forEach(b => drawBoard(b, now));
   drawNeon(now);
   drawTrogdorBubble();
+  drawDeloreanOverlay();
   ctx.restore();
   updateHud(t);
   if (composeOpen) drawPreview(now);

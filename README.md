@@ -52,8 +52,9 @@ Sound starts after the first user gesture (browser autoplay policy).
 - **Easter eggs** share **one cooldown** so the city never gets crowded:
   after any event ends the town waits a random 3–8 min, then plays one
   random event; only one at a time. Events: Godzilla's random visits,
-  rooftop ninja duels, Trogdor (#19). Typed words play as soon as the stage
-  is free: `GODZILLA`, `BURNINATE`. Godzilla's Helsinki-midnight crossing
+  rooftop ninja duels, Trogdor (#19), the DeLorean time jump (#20). Typed
+  words play as soon as the stage is free: `GODZILLA`, `BURNINATE`,
+  `OUTATIME`. Godzilla's Helsinki-midnight crossing
   stays scheduled at 00:00.
 - **14 classic firework patterns**, all procedurally varied (burst radius,
   gravity, drag, palette, flicker, trail length, star count):
