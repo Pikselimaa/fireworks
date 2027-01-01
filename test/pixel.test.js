@@ -87,3 +87,19 @@ test('rgba and PNG preview', () => {
   assert.deepStrictEqual([...png.slice(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   assert.strictEqual(png.readUInt32BE(16), 20);          // IHDR width = 5 * 4
 });
+
+test('regions: copy, clear, paste (transparent and opaque), across frames', () => {
+  const s = new PixelSprite({ width: 6, height: 4, palette: { a: '#ff0000', b: '#00ff00' } });
+  s.fillRect(0, 0, 6, 4, 'b').fillRect(1, 1, 2, 1, 'a');
+  const r = s.copyRegion(0, 1, 4, 1);
+  assert.deepStrictEqual(r, { width: 4, height: 1, rows: ['baab'] });
+  s.clearRegion(0, 1, 4, 1);
+  assert.strictEqual(rows(s)[1], '....bb');
+  s.pasteRegion({ width: 3, height: 1, rows: ['a.a'] }, 3, 0);
+  assert.strictEqual(rows(s)[0], 'bbbaba');                 // '.' keeps what was underneath
+  s.pasteRegion({ width: 3, height: 1, rows: ['a.a'] }, 3, 0, { opaque: true });
+  assert.strictEqual(rows(s)[0], 'bbba.a');
+  s.use(s.addFrame('two')).pasteRegion(r, 2, 3);            // clipboard survives a frame switch
+  assert.strictEqual(rows(s)[3], '..baab');
+  assert.strictEqual(s.copyRegion(4, 3, 4, 1).rows[0], 'ab..');   // outside the sprite reads as empty
+});

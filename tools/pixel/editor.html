@@ -9,8 +9,11 @@
   downloads the edited JSON (one pixel row per line, diff-friendly).
   All edits go through tools/pixel/pixel.js, the same API the art scripts use.
 
-  Keys: P pencil · E eraser · F fill · I picker · L line · M mirror-draw
+  Keys: P pencil · E eraser · F fill · I picker · L line · S select · M mirror-draw
         G grid · [ ] zoom · , . previous/next frame · Ctrl+Z / Ctrl+Shift+Z undo/redo
+  Select: drag a box · drag inside it to move those pixels · Ctrl+C / Ctrl+X / Ctrl+V
+          copy / cut / paste (also into another frame) · arrows nudge (Shift = 10 px)
+          · H flip horizontally · Enter or click outside to drop · Esc cancels · Delete clears
 -->
 <style>
   :root { color-scheme: dark; }
@@ -52,6 +55,7 @@
   <button data-tool="fill" title="F">Fill</button>
   <button data-tool="picker" title="I">Picker</button>
   <button data-tool="line" title="L">Line</button>
+  <button data-tool="select" title="S: select, then drag to move; Ctrl+C/X/V">Select</button>
   <button id="mirror" title="M: also paint the mirrored pixel">Mirror</button>
   <button id="gridBtn" class="on" title="G">Grid</button>
   <span>|</span>
@@ -87,6 +91,8 @@ const preview = $('preview'), pctx = preview.getContext('2d');
 let sprite = new PixelSprite({ name: 'new-sprite', width: 32, height: 32, palette: { k: '#151d38', w: '#fff4dc' } });
 let tool = 'pencil', key = 'k', zoom = 14, showGrid = true, mirror = false, fileName = 'new-sprite.json';
 let undoStack = [], redoStack = [], drawing = false, lineStart = null, hover = null;
+// selection: sel = box {x,y,w,h}; floating = pixels being moved/pasted {region,x,y,lifted}
+let sel = null, floating = null, clip = null, selDrag = null;
 
 const snapshot = () => JSON.stringify(sprite.toJSON()) + '\n' + sprite.current;
 function restore(snap) {
@@ -96,7 +102,7 @@ function restore(snap) {
   refreshAll();
 }
 function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack = []; }
-function undo() { if (undoStack.length) { redoStack.push(snapshot()); restore(undoStack.pop()); } }
+function undo() { floating = null; if (undoStack.length) { redoStack.push(snapshot()); restore(undoStack.pop()); } }
 function redo() { if (redoStack.length) { undoStack.push(snapshot()); restore(redoStack.pop()); } }
 const status = msg => { $('status').textContent = msg; };
 
@@ -116,6 +122,23 @@ function draw() {
     ctx.stroke();
     if (mirror) { ctx.strokeStyle = 'rgba(255,90,31,0.6)'; ctx.beginPath();
       ctx.moveTo(sprite.width * zoom / 2, 0); ctx.lineTo(sprite.width * zoom / 2, canvas.height); ctx.stroke(); }
+  }
+  if (floating) {                                        // pixels being moved / pasted
+    ctx.globalAlpha = 0.9;
+    floating.region.rows.forEach((row, yy) => [...row].forEach((k, xx) => {
+      const c = sprite.palette[k];
+      if (c) { ctx.fillStyle = c; ctx.fillRect((floating.x + xx) * zoom, (floating.y + yy) * zoom, zoom, zoom); }
+    }));
+    ctx.globalAlpha = 1;
+  }
+  const box = floating ? { x: floating.x, y: floating.y, w: floating.region.width, h: floating.region.height } : sel;
+  if (box) {                                             // marching-ants box
+    ctx.lineWidth = 1;
+    for (const [color, offset] of [['#000', 0], ['#fff', 4]]) {
+      ctx.strokeStyle = color; ctx.setLineDash([4, 4]); ctx.lineDashOffset = offset;
+      ctx.strokeRect(box.x * zoom + 0.5, box.y * zoom + 0.5, box.w * zoom - 1, box.h * zoom - 1);
+    }
+    ctx.setLineDash([]);
   }
   if (sprite.anchor) {                                   // anchor pixel marker
     const [ax, ay] = sprite.anchor; ctx.strokeStyle = '#00e436'; ctx.lineWidth = 2;
@@ -165,6 +188,50 @@ function refreshFrames() {
 }
 function refreshAll() { $('name').value = sprite.name; refreshPalette(); refreshFrames(); draw(); }
 
+// ---- selection ----------------------------------------------------------------------
+const inside = (b, [x, y]) => b && x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h;
+function commitFloating() {
+  if (!floating) return;
+  if (!floating.lifted) pushUndo();                      // a lift already saved its undo step
+  sprite.pasteRegion(floating.region, floating.x, floating.y);
+  sel = { x: floating.x, y: floating.y, w: floating.region.width, h: floating.region.height };
+  floating = null;
+  draw();
+}
+function cancelFloating() {
+  if (!floating) return;
+  if (floating.lifted) { floating = null; undo(); }       // put the lifted pixels back
+  else floating = null;
+  draw();
+}
+function liftSelection() {                              // start moving the selected pixels
+  pushUndo();
+  floating = { region: sprite.copyRegion(sel.x, sel.y, sel.w, sel.h), x: sel.x, y: sel.y, lifted: true };
+  sprite.clearRegion(sel.x, sel.y, sel.w, sel.h);
+}
+function copySelection(cut) {
+  if (floating) { clip = floating.region; if (cut) floating = null, draw(); return status('copied floating pixels'); }
+  if (!sel) return status('select something first (S)');
+  clip = sprite.copyRegion(sel.x, sel.y, sel.w, sel.h);
+  if (cut) { pushUndo(); sprite.clearRegion(sel.x, sel.y, sel.w, sel.h); draw(); }
+  status(`${cut ? 'cut' : 'copied'} ${sel.w}×${sel.h}`);
+}
+function pasteClipboard() {
+  if (!clip) return status('nothing copied yet');
+  commitFloating();
+  const at = hover || (sel ? [sel.x, sel.y] : [0, 0]);
+  floating = { region: clip, x: at[0], y: at[1], lifted: false };
+  setTool('select');
+  status('pasted: drag or use the arrow keys, then Enter or click outside to drop');
+  draw();
+}
+function flipFloating() {
+  if (!floating && sel) liftSelection();
+  if (!floating) return;
+  floating.region = { ...floating.region, rows: floating.region.rows.map(r => [...r].reverse().join('')) };
+  draw();
+}
+
 // ---- tools ----------------------------------------------------------------------
 function cellAt(e) {
   const r = canvas.getBoundingClientRect();
@@ -176,6 +243,20 @@ function paint(x, y, k) {
   if (mirror) sprite.set(sprite.width - 1 - x, y, k);
 }
 canvas.addEventListener('pointerdown', e => {
+  if (tool === 'select') {
+    const r = canvas.getBoundingClientRect();
+    const c = [Math.floor((e.clientX - r.left) / zoom), Math.floor((e.clientY - r.top) / zoom)];
+    const fbox = floating && { x: floating.x, y: floating.y, w: floating.region.width, h: floating.region.height };
+    if (inside(fbox, c)) selDrag = { mode: 'move', dx: c[0] - floating.x, dy: c[1] - floating.y };
+    else {
+      commitFloating();
+      if (inside(sel, c)) { liftSelection(); selDrag = { mode: 'move', dx: c[0] - floating.x, dy: c[1] - floating.y }; }
+      else { sel = null; selDrag = { mode: 'box', x0: c[0], y0: c[1] }; }
+    }
+    canvas.setPointerCapture(e.pointerId);
+    draw();
+    return;
+  }
   const c = cellAt(e); if (!c) return;
   const k = e.button === 2 || tool === 'eraser' ? '.' : key;
   if (tool === 'picker') { key = sprite.get(...c); refreshPalette(); status(`picked ${key}`); return; }
@@ -190,16 +271,31 @@ canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', e => {
+  if (tool === 'select' && selDrag) {
+    const r = canvas.getBoundingClientRect();
+    const cx = Math.floor((e.clientX - r.left) / zoom), cy = Math.floor((e.clientY - r.top) / zoom);
+    if (selDrag.mode === 'move') { floating.x = cx - selDrag.dx; floating.y = cy - selDrag.dy; }
+    else {
+      const x0 = Math.max(0, Math.min(selDrag.x0, cx)), y0 = Math.max(0, Math.min(selDrag.y0, cy));
+      const x1 = Math.min(sprite.width - 1, Math.max(selDrag.x0, cx)), y1 = Math.min(sprite.height - 1, Math.max(selDrag.y0, cy));
+      sel = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    }
+    draw();
+  }
   const c = cellAt(e); hover = c;
   $('pos').textContent = c ? `x ${c[0]}  y ${c[1]}  key ${sprite.get(...c)}  ${sprite.palette[sprite.get(...c)] || 'transparent'}` : '';
   if (drawing !== false && c) { paint(...c, drawing); draw(); }
   else if (lineStart) draw();
 });
-canvas.addEventListener('pointerup', () => { drawing = false; });
+canvas.addEventListener('pointerup', () => {
+  drawing = false;
+  if (selDrag) { selDrag = null; if (sel) status(`selected ${sel.w}×${sel.h} at ${sel.x},${sel.y}`); }
+});
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
 document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 function setTool(t) {
+  if (t !== 'select') { commitFloating(); sel = null; }
   tool = t; lineStart = null;
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
 }
@@ -210,7 +306,7 @@ $('undo').onclick = undo; $('redo').onclick = redo;
 
 // ---- sprite / frames / palette ----------------------------------------------------------
 $('name').onchange = () => { pushUndo(); sprite.name = $('name').value.trim() || sprite.name; };
-$('frames').onchange = () => { sprite.use(+$('frames').value); refreshFrames(); draw(); };
+$('frames').onchange = () => { commitFloating(); sprite.use(+$('frames').value); refreshFrames(); draw(); };
 $('frameName').onchange = () => { pushUndo(); sprite.frames[sprite.current].name = $('frameName').value; refreshFrames(); };
 $('addFrame').onclick = () => { pushUndo(); sprite.use(sprite.addFrame()); refreshFrames(); draw(); };
 $('dupFrame').onclick = () => { pushUndo(); sprite.use(sprite.duplicateFrame()); refreshFrames(); draw(); };
@@ -240,6 +336,7 @@ document.addEventListener('drop', async e => {
   e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) load(await f.text(), f.name);
 });
 $('save').onclick = () => {
+  commitFloating();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([sprite.stringify()], { type: 'application/json' }));
   a.download = fileName; a.click(); URL.revokeObjectURL(a.href);
@@ -261,7 +358,24 @@ document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-  const tools = { p: 'pencil', e: 'eraser', f: 'fill', i: 'picker', l: 'line' };
+  if ((e.ctrlKey || e.metaKey) && (k === 'c' || k === 'x')) { e.preventDefault(); copySelection(k === 'x'); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'v') { e.preventDefault(); pasteClipboard(); return; }
+  if (tool === 'select') {
+    const step = e.shiftKey ? 10 : 1;
+    const arrows = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] };
+    if (arrows[k] && (floating || sel)) {
+      e.preventDefault();
+      if (!floating) liftSelection();
+      floating.x += arrows[k][0]; floating.y += arrows[k][1]; draw(); return;
+    }
+    if (k === 'enter') { commitFloating(); return; }
+    if (k === 'escape') { if (floating) cancelFloating(); else { sel = null; draw(); } return; }
+    if ((k === 'delete' || k === 'backspace') && sel && !floating) {
+      pushUndo(); sprite.clearRegion(sel.x, sel.y, sel.w, sel.h); draw(); return;
+    }
+    if (k === 'h') { flipFloating(); return; }
+  }
+  const tools = { p: 'pencil', e: 'eraser', f: 'fill', i: 'picker', l: 'line', s: 'select' };
   if (tools[k]) setTool(tools[k]);
   if (k === 'm') $('mirror').click();
   if (k === 'g') $('gridBtn').click();

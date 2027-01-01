@@ -135,6 +135,9 @@ changed. `.` is always transparent. Max size 320×256 (Amiga PAL low-res).
 - **Editor**: open `tools/pixel/editor.html` straight from disk, then *Open…* a
   sprite or drop it on the page. Pencil / eraser (right-click) / fill /
   picker / line, mirror drawing, frames, palette, undo, animated preview.
+  **Select** (S): drag a box, drag inside it to move the pixels, Ctrl+C / X / V
+  to copy, cut and paste (also into another frame), arrows nudge (Shift =
+  10 px), H flips, Enter drops, Esc cancels, Delete clears.
   *Save* downloads the JSON; replace the file in `sprites/` and commit.
 - The JSON is the source of truth. Scripts that drew the initial art are
   one-off; do not re-run them over hand edits.
