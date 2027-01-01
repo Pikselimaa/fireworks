@@ -177,21 +177,6 @@ function midnightMode(t) {
   return false;
 }
 
-const ADS = [
-  'KALEVAN KAHVILA * PARAS KAHVI TURUSSA',
-  'AURA-OPTIIKKA * UUDET LASIT -20%',
-  'TURUN LINNA-AUTO * HYVAA UUTTA VUOTTA',
-  'RAVINTOLA PINELLA * PÖYTAVARAUKSET AUKI',
-  'ABOA VETUS * MUSEO AVOINNA JOKA PAIVA',
-  'FOONIN KIRJAKAUPPA * KIRJALAHJAKORTIT',
-  'SOKOS WIKLUND * ALE ALKAA NYT',
-  'TURUN SANOMAT * TILAA DIGI',
-  'HESBURGER * MAUKAS HAMPURILAINEN',
-  'AURAJOKI RANTARAVINTOLA * TERASSI AUKI',
-  'FÖLI * JOUKKOLIIKENNE KULKEE',
-  'KUPITAAN KUNTOSALI * LIKU UUTENA VUOTENA',
-  'PIKSELIMAA.FI * HYVAA UUTTA VUOTTA',
-];
 const NAMES = ['Aino','Ville','Sofia','Mikko','Emma','Juho','Sara','Eetu','Helmi','Onni',
   'Aada','Elias','Venla','Oskari','Iida','Niilo','Siiri','Leevi','Eevi','Toivo',
   'Kerttu','Väinö','Lempi','Akseli','Hilma','Eino'];
@@ -217,15 +202,23 @@ function countdownText(t) {
   const ss = String((remain % 60)).padStart(2, '0');
   return hh + ':' + mm + ':' + ss;
 }
-function nextBoardText() {
-  if (msgQueue.length) return msgQueue.shift();
+// Next text for a board: fresh visitor messages first, then a mix of recent
+// visitor messages, server-side defaults (pikselimaa.fi ads) and confessions.
+function nextBoardItem() {
+  const queued = takeQueued();
+  if (queued) return queued;
   const t = helsinkiNow();
-  if (isNewYearsDay(t) && chance(0.35)) return 'HAPPY NEW YEAR ' + t.year;
-  if (msgRecent.length && chance(0.5)) return pick(msgRecent);
-  return chance(0.45) ? loveConfession() : pick(ADS);
+  if (isNewYearsDay(t) && chance(0.35)) return { text: 'HAPPY NEW YEAR ' + t.year };
+  const live = [...msgLive.values()];
+  const visitors = live.filter(m => m.source === 'visitor').slice(-60);
+  const defaults = live.filter(m => m.source === 'default');
+  if (visitors.length && chance(0.5)) return pick(visitors);
+  if (defaults.length && chance(0.55)) return pick(defaults);
+  return { text: loveConfession() };
 }
-function setBoard(b, mode, text, now) {
-  b.mode = mode; b.text = text; b.scroll = 0; b.passDone = false; b.lastChange = now;
+function setBoard(b, mode, text, now, msgId = 0) {
+  b.mode = mode; b.text = text; b.msgId = msgId;
+  b.scroll = 0; b.passDone = false; b.lastChange = now;
 }
 function updateBoard(b, now) {
   const t = helsinkiNow();
@@ -235,7 +228,8 @@ function updateBoard(b, now) {
     const alone = pannable() || !boards.some(x => x.kind === 'msg');
     const turn = b.mode === 'countdown' ? now - b.lastChange > 15000 : b.passDone;
     if (alone && msgQueue.length && b.mode !== 'msg' && turn) {
-      return setBoard(b, 'msg', msgQueue.shift(), now);
+      const m = takeQueued();
+      if (m) return setBoard(b, 'msg', m.text, now, m.id);
     }
     if (isNewYearsEve(t)) {
       if (b.mode !== 'countdown') setBoard(b, 'countdown', '', now);
@@ -247,7 +241,10 @@ function updateBoard(b, now) {
       return;
     }
   }
-  if (b.mode !== 'scroll' || b.passDone) setBoard(b, 'scroll', nextBoardText(), now);
+  if (b.mode !== 'scroll' || b.passDone) {
+    const item = nextBoardItem();
+    setBoard(b, 'scroll', item.text, now, item.id);
+  }
 }
 
 /* ================================================================ AUDIO === */
@@ -1075,8 +1072,8 @@ function drawBoard(b, now) {
   ctx.fillStyle = '#0a0300';
   ctx.fillRect(b.x, b.y, b.w, b.h);
 
-  // PIKSELIMAA ads glow C64 green on any board
-  const isPikselimaa = text.startsWith('PIKSELIMAA');
+  // pikselimaa.fi ads glow C64 green on any board
+  const isPikselimaa = text.includes('PIKSELIMAA.FI');
   const ledColor = isPikselimaa ? '#00e436' : b.color;
   ctx.save();
   ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
@@ -2087,28 +2084,41 @@ syncSoundBtn();
 // Visitors' New Year messages: polled from the server, shown on the boards.
 const API = 'api/messages';
 const MSG_ALLOWED = /[A-Z0-9ÅÄÖ .,:!?*<>'+\-#&@()/=]/;
-const msgQueue = [];        // not yet shown on this screen, oldest first
-let msgRecent = [];         // re-shown when the queue is empty
-const msgSeen = new Set();
-let msgSince = 0, msgOnline = false;
+const msgLive = new Map();  // id -> { id, text, source }: what the server says is live
+const msgQueue = [];        // ids of visitor messages not yet shown here, oldest first
+let msgOnline = false;
 
-function addMessages(list, initial) {
-  const fresh = list.filter(m => !msgSeen.has(m.id));
-  fresh.forEach(m => { msgSeen.add(m.id); msgSince = Math.max(msgSince, m.id); });
-  msgRecent = msgRecent.concat(fresh.map(m => m.text)).slice(-60);
+function takeQueued() {
+  while (msgQueue.length) {
+    const m = msgLive.get(msgQueue.shift());
+    if (m) return m;
+  }
+  return null;
+}
+// The server returns the full live list, so anything missing was deleted by
+// a moderator or expired: forget it and cut it off any board showing it.
+function applyMessages(list) {
+  const ids = new Set(list.map(m => m.id));
+  for (const id of msgLive.keys()) if (!ids.has(id)) msgLive.delete(id);
+  const fresh = list.filter(m => !msgLive.has(m.id));
+  fresh.forEach(m => msgLive.set(m.id, m));
+  const freshVisitors = fresh.filter(m => m.source === 'visitor').map(m => m.id);
   // on first load only the latest few go straight to the boards
-  msgQueue.push(...(initial ? fresh.slice(-8) : fresh).map(m => m.text));
+  msgQueue.push(...(msgOnline ? freshVisitors : freshVisitors.slice(-8)));
+  for (let i = msgQueue.length - 1; i >= 0; i--) if (!msgLive.has(msgQueue[i])) msgQueue.splice(i, 1);
   if (msgQueue.length > 40) msgQueue.splice(0, msgQueue.length - 40);
+  boards.forEach(b => { if (b.msgId && !msgLive.has(b.msgId)) b.passDone = true; });
 }
 async function pollMessages() {
   if (!document.hidden) {
     try {
-      const r = await fetch(API + '?since=' + msgSince, { cache: 'no-store' });
+      // no-cache: revalidate with the ETag, unchanged lists come back as 304
+      const r = await fetch(API, { cache: 'no-cache' });
       if (r.ok) {
-        addMessages((await r.json()).messages || [], !msgOnline);
+        applyMessages((await r.json()).messages || []);
         msgOnline = true;
       }
-    } catch (e) { /* static hosting / offline: boards show ads only */ }
+    } catch (e) { /* static hosting / offline: boards show confessions only */ }
   }
   setTimeout(pollMessages, 8000);
 }
@@ -2153,9 +2163,8 @@ async function sendMessage() {
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.message) {
-      msgSeen.add(j.message.id);
-      msgRecent.push(j.message.text);
-      msgQueue.unshift(j.message.text);   // your message goes up next
+      msgLive.set(j.message.id, j.message);
+      msgQueue.unshift(j.message.id);     // your message goes up next
       msgInput.value = '';
       setStatus('Sent! Watch the signs.', 'ok');
       setTimeout(closeCompose, 1400);
