@@ -109,6 +109,30 @@ fireworks/
 Verified with a headless Chromium screenshot and `node --check` —
 zero console errors.
 
+## Pixel art tool (`tools/pixel/`)
+
+Sprites for events live in `sprites/*.json`: a palette of single characters →
+colours and one string per pixel row, so a diff shows exactly which pixels
+changed. `.` is always transparent. Max size 320×256 (Amiga PAL low-res).
+
+```json
+{ "name": "trogdor", "width": 64, "height": 48, "anchor": [32, 47],
+  "palette": { ".": null, "k": "#10140c", "g": "#3f9b3a" },
+  "frames": [ { "name": "idle", "rows": ["..kk..", "..."] } ] }
+```
+
+- **API**, `tools/pixel/pixel.js` (Node + browser, no deps): `set/get`, `line`,
+  `polyline`, `rect`, `fillRect`, `ellipse`, `polygon`, `fill`, `mirrorX`,
+  `flipX`, `shift`, `outline`, `replace`, frames, `stringify()`.
+- **Preview**: `node tools/pixel/render.js sprites/x.json /tmp/x.png --scale 8 --frame all --grid`
+- **Editor**: open `tools/pixel/editor.html` straight from disk, then *Open…* a
+  sprite or drop it on the page. Pencil / eraser (right-click) / fill /
+  picker / line, mirror drawing, frames, palette, undo, animated preview.
+  *Save* downloads the JSON; replace the file in `sprites/` and commit.
+- The JSON is the source of truth. Scripts that drew the initial art are
+  one-off; do not re-run them over hand edits.
+- `tools/` is never served or copied into the Docker image.
+
 ## Visitor messages
 
 Messages appear on the two rooftop billboards (on narrow screens they are

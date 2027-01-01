@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pixel editor · fireworks sprites</title>
+<!--
+  Hand-edit sprites/*.json pixel by pixel. Open this file directly from disk
+  (no server needed), then Open… a sprite or drop it on the page; Save
+  downloads the edited JSON (one pixel row per line, diff-friendly).
+  All edits go through tools/pixel/pixel.js, the same API the art scripts use.
+
+  Keys: P pencil · E eraser · F fill · I picker · L line · M mirror-draw
+        G grid · [ ] zoom · , . previous/next frame · Ctrl+Z / Ctrl+Shift+Z undo/redo
+-->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 13px/1.4 monospace; background: #0b0d1c; color: #d6dbf5; display: grid;
+         grid-template-columns: 1fr 250px; grid-template-rows: auto 1fr auto; height: 100vh; }
+  header, footer { grid-column: 1 / 3; padding: 6px 10px; background: #14172e; display: flex; gap: 8px;
+                   align-items: center; flex-wrap: wrap; }
+  footer { color: #8a93c0; }
+  button, select, input { font: inherit; background: #1f2444; color: inherit; border: 1px solid #3a4275;
+                          border-radius: 3px; padding: 3px 7px; }
+  button.on { background: #ff5a1f; color: #0a0300; border-color: #ff5a1f; }
+  input[type=number] { width: 4.5em; }
+  #stage { overflow: auto; position: relative; background: #07081a; }
+  #canvas { image-rendering: pixelated; cursor: crosshair; margin: 24px; display: block; }
+  aside { padding: 10px; background: #10132a; overflow: auto; }
+  aside h3 { margin: 12px 0 6px; font-size: 12px; color: #ff8a4d; letter-spacing: 1px; }
+  #swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .sw { height: 28px; border: 2px solid #0b0d1c; border-radius: 3px; position: relative; cursor: pointer;
+        background-image: linear-gradient(45deg,#333 25%,transparent 25%,transparent 75%,#333 75%),
+                          linear-gradient(45deg,#333 25%,transparent 25%,transparent 75%,#333 75%);
+        background-size: 10px 10px; background-position: 0 0, 5px 5px; }
+  .sw span { position: absolute; inset: 0; border-radius: 1px; }
+  .sw b { position: absolute; right: 2px; bottom: 0; font-size: 10px; color: #fff; text-shadow: 0 0 2px #000; }
+  .sw.sel { border-color: #ffd24d; }
+  #preview { image-rendering: pixelated; background: #0a0d20; border: 1px solid #3a4275; margin-top: 4px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+</style>
+</head>
+<body>
+<header>
+  <button id="open">Open…</button><input id="file" type="file" accept=".json,application/json" hidden>
+  <button id="save">Save</button>
+  <span>|</span>
+  New <input id="nw" type="number" min="1" max="320" value="32"> × <input id="nh" type="number" min="1" max="256" value="32">
+  <button id="new">New</button>
+  <span>|</span>
+  <button data-tool="pencil" class="on" title="P">Pencil</button>
+  <button data-tool="eraser" title="E">Eraser</button>
+  <button data-tool="fill" title="F">Fill</button>
+  <button data-tool="picker" title="I">Picker</button>
+  <button data-tool="line" title="L">Line</button>
+  <button id="mirror" title="M: also paint the mirrored pixel">Mirror</button>
+  <button id="gridBtn" class="on" title="G">Grid</button>
+  <span>|</span>
+  <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Shift+Z">Redo</button>
+  <span>|</span>
+  Zoom <input id="zoom" type="range" min="2" max="40" value="14">
+</header>
+<div id="stage"><canvas id="canvas"></canvas></div>
+<aside>
+  <h3>SPRITE</h3>
+  <div class="row">name <input id="name" style="flex:1"></div>
+  <h3>FRAMES</h3>
+  <div class="row"><select id="frames" style="flex:1"></select></div>
+  <div class="row"><button id="addFrame">Add</button><button id="dupFrame">Duplicate</button><button id="delFrame">Delete</button></div>
+  <div class="row">frame name <input id="frameName" style="flex:1"></div>
+  <h3>PALETTE</h3>
+  <div id="swatches"></div>
+  <div class="row"><input id="color" type="color" value="#ffffff"><button id="addColor">Add colour</button></div>
+  <div class="row"><button id="editColor">Set selected to picker</button></div>
+  <h3>PREVIEW</h3>
+  <div class="row"><label><input id="play" type="checkbox"> animate</label>
+    fps <input id="fps" type="number" min="1" max="30" value="6"></div>
+  <canvas id="preview"></canvas>
+</aside>
+<footer><span id="status">Open a sprite (or drop a .json here), or make a new one.</span><span id="pos" style="margin-left:auto"></span></footer>
+
+<script src="pixel.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const canvas = $('canvas'), ctx = canvas.getContext('2d');
+const preview = $('preview'), pctx = preview.getContext('2d');
+let sprite = new PixelSprite({ name: 'new-sprite', width: 32, height: 32, palette: { k: '#151d38', w: '#fff4dc' } });
+let tool = 'pencil', key = 'k', zoom = 14, showGrid = true, mirror = false, fileName = 'new-sprite.json';
+let undoStack = [], redoStack = [], drawing = false, lineStart = null, hover = null;
+
+const snapshot = () => JSON.stringify(sprite.toJSON()) + '\n' + sprite.current;
+function restore(snap) {
+  const [json, cur] = snap.split('\n');
+  sprite = PixelSprite.fromJSON(json); sprite.use(Math.min(+cur, sprite.frames.length - 1));
+  if (!(key in sprite.palette)) key = Object.keys(sprite.palette).find(k => k !== '.') || '.';
+  refreshAll();
+}
+function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack = []; }
+function undo() { if (undoStack.length) { redoStack.push(snapshot()); restore(undoStack.pop()); } }
+function redo() { if (redoStack.length) { undoStack.push(snapshot()); restore(redoStack.pop()); } }
+const status = msg => { $('status').textContent = msg; };
+
+// ---- drawing ------------------------------------------------------------------
+function draw() {
+  canvas.width = sprite.width * zoom; canvas.height = sprite.height * zoom;
+  for (let y = 0; y < sprite.height; y++) for (let x = 0; x < sprite.width; x++) {
+    ctx.fillStyle = ((x + y) & 1) ? '#2a2a33' : '#202028';
+    ctx.fillRect(x * zoom, y * zoom, zoom, zoom);
+    const c = sprite.palette[sprite.get(x, y)];
+    if (c) { ctx.fillStyle = c; ctx.fillRect(x * zoom, y * zoom, zoom, zoom); }
+  }
+  if (showGrid && zoom >= 6) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = 0; x <= sprite.width; x++) { ctx.moveTo(x * zoom + 0.5, 0); ctx.lineTo(x * zoom + 0.5, canvas.height); }
+    for (let y = 0; y <= sprite.height; y++) { ctx.moveTo(0, y * zoom + 0.5); ctx.lineTo(canvas.width, y * zoom + 0.5); }
+    ctx.stroke();
+    if (mirror) { ctx.strokeStyle = 'rgba(255,90,31,0.6)'; ctx.beginPath();
+      ctx.moveTo(sprite.width * zoom / 2, 0); ctx.lineTo(sprite.width * zoom / 2, canvas.height); ctx.stroke(); }
+  }
+  if (sprite.anchor) {                                   // anchor pixel marker
+    const [ax, ay] = sprite.anchor; ctx.strokeStyle = '#00e436'; ctx.lineWidth = 2;
+    ctx.strokeRect(ax * zoom + 1, ay * zoom + 1, zoom - 2, zoom - 2);
+  }
+  if (hover && lineStart) {                              // line tool rubber band
+    ctx.strokeStyle = '#ffd24d'; ctx.lineWidth = 1; ctx.beginPath();
+    ctx.moveTo((lineStart[0] + .5) * zoom, (lineStart[1] + .5) * zoom);
+    ctx.lineTo((hover[0] + .5) * zoom, (hover[1] + .5) * zoom); ctx.stroke();
+  }
+  drawPreview(sprite.current);
+}
+function drawPreview(frame) {
+  const s = Math.max(1, Math.min(4, Math.floor(220 / sprite.width)));
+  preview.width = sprite.width * s; preview.height = sprite.height * s;
+  const img = new ImageData(sprite.rgba(frame), sprite.width, sprite.height);
+  const tmp = document.createElement('canvas'); tmp.width = sprite.width; tmp.height = sprite.height;
+  tmp.getContext('2d').putImageData(img, 0, 0);
+  pctx.imageSmoothingEnabled = false; pctx.clearRect(0, 0, preview.width, preview.height);
+  pctx.drawImage(tmp, 0, 0, preview.width, preview.height);
+}
+let playFrame = 0, playTimer = 0;
+function startPlayback() {
+  clearInterval(playTimer);
+  playTimer = setInterval(() => {
+    if (!$('play').checked || sprite.frames.length < 2) return;
+    playFrame = (playFrame + 1) % sprite.frames.length; drawPreview(playFrame);
+  }, 1000 / Math.max(1, Math.min(30, +$('fps').value || 6)));
+}
+$('fps').onchange = startPlayback;
+startPlayback();
+
+function refreshPalette() {
+  const box = $('swatches'); box.innerHTML = '';
+  for (const [k, c] of Object.entries(sprite.palette)) {
+    const d = document.createElement('div'); d.className = 'sw' + (k === key ? ' sel' : '');
+    d.title = k === '.' ? 'transparent (.)' : `${k}  ${c}`;
+    d.innerHTML = `<span style="background:${c || 'transparent'}"></span><b>${k}</b>`;
+    d.onclick = () => { key = k; if (c) $('color').value = c.slice(0, 7); refreshPalette(); };
+    box.appendChild(d);
+  }
+}
+function refreshFrames() {
+  const sel = $('frames'); sel.innerHTML = '';
+  sprite.frames.forEach((f, i) => sel.add(new Option(`${i}: ${f.name}`, i)));
+  sel.value = sprite.current; $('frameName').value = sprite.frames[sprite.current].name;
+}
+function refreshAll() { $('name').value = sprite.name; refreshPalette(); refreshFrames(); draw(); }
+
+// ---- tools ----------------------------------------------------------------------
+function cellAt(e) {
+  const r = canvas.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) / zoom), y = Math.floor((e.clientY - r.top) / zoom);
+  return sprite.inside(x, y) ? [x, y] : null;
+}
+function paint(x, y, k) {
+  sprite.set(x, y, k);
+  if (mirror) sprite.set(sprite.width - 1 - x, y, k);
+}
+canvas.addEventListener('pointerdown', e => {
+  const c = cellAt(e); if (!c) return;
+  const k = e.button === 2 || tool === 'eraser' ? '.' : key;
+  if (tool === 'picker') { key = sprite.get(...c); refreshPalette(); status(`picked ${key}`); return; }
+  pushUndo();
+  if (tool === 'fill') { sprite.fill(...c, k); draw(); return; }
+  if (tool === 'line') {
+    if (!lineStart) { lineStart = c; undoStack.pop(); status('line: click the end point'); return; }
+    sprite.line(...lineStart, ...c, k); if (mirror) sprite.line(sprite.width - 1 - lineStart[0], lineStart[1], sprite.width - 1 - c[0], c[1], k);
+    lineStart = null; draw(); return;
+  }
+  drawing = k; paint(...c, k); draw();
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  const c = cellAt(e); hover = c;
+  $('pos').textContent = c ? `x ${c[0]}  y ${c[1]}  key ${sprite.get(...c)}  ${sprite.palette[sprite.get(...c)] || 'transparent'}` : '';
+  if (drawing !== false && c) { paint(...c, drawing); draw(); }
+  else if (lineStart) draw();
+});
+canvas.addEventListener('pointerup', () => { drawing = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+function setTool(t) {
+  tool = t; lineStart = null;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+}
+$('mirror').onclick = () => { mirror = !mirror; $('mirror').classList.toggle('on', mirror); draw(); };
+$('gridBtn').onclick = () => { showGrid = !showGrid; $('gridBtn').classList.toggle('on', showGrid); draw(); };
+$('zoom').oninput = () => { zoom = +$('zoom').value; draw(); };
+$('undo').onclick = undo; $('redo').onclick = redo;
+
+// ---- sprite / frames / palette ----------------------------------------------------------
+$('name').onchange = () => { pushUndo(); sprite.name = $('name').value.trim() || sprite.name; };
+$('frames').onchange = () => { sprite.use(+$('frames').value); refreshFrames(); draw(); };
+$('frameName').onchange = () => { pushUndo(); sprite.frames[sprite.current].name = $('frameName').value; refreshFrames(); };
+$('addFrame').onclick = () => { pushUndo(); sprite.use(sprite.addFrame()); refreshFrames(); draw(); };
+$('dupFrame').onclick = () => { pushUndo(); sprite.use(sprite.duplicateFrame()); refreshFrames(); draw(); };
+$('delFrame').onclick = () => {
+  try { pushUndo(); sprite.removeFrame(sprite.current); refreshFrames(); draw(); } catch (err) { undoStack.pop(); status(err.message); }
+};
+$('addColor').onclick = () => { pushUndo(); key = sprite.freeKey(); sprite.setColor(key, $('color').value); refreshPalette(); };
+$('editColor').onclick = () => {
+  if (key === '.') return status('transparent cannot be recoloured');
+  pushUndo(); sprite.setColor(key, $('color').value); refreshPalette(); draw();
+};
+
+// ---- files ----------------------------------------------------------------------
+function load(text, name) {
+  try {
+    pushUndo(); sprite = PixelSprite.fromJSON(text); fileName = name || `${sprite.name}.json`;
+    key = Object.keys(sprite.palette).find(k => k !== '.') || '.';
+    zoom = Math.max(2, Math.min(40, Math.floor(Math.min(900 / sprite.width, 700 / sprite.height))));
+    $('zoom').value = zoom; refreshAll();
+    status(`${fileName}: ${sprite.width}×${sprite.height}, ${sprite.frames.length} frame(s), ${Object.keys(sprite.palette).length - 1} colours`);
+  } catch (err) { undoStack.pop(); status('Could not open: ' + err.message); }
+}
+$('open').onclick = () => $('file').click();
+$('file').onchange = async () => { const f = $('file').files[0]; if (f) load(await f.text(), f.name); };
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', async e => {
+  e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) load(await f.text(), f.name);
+});
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([sprite.stringify()], { type: 'application/json' }));
+  a.download = fileName; a.click(); URL.revokeObjectURL(a.href);
+  status(`saved ${fileName}; replace the file in sprites/ and commit`);
+};
+$('new').onclick = () => {
+  try {
+    pushUndo();
+    sprite = new PixelSprite({ name: 'new-sprite', width: +$('nw').value, height: +$('nh').value,
+      palette: { k: '#151d38', w: '#fff4dc' } });
+    fileName = 'new-sprite.json'; key = 'k'; refreshAll();
+  } catch (err) { undoStack.pop(); status(err.message); }
+};
+// ?src=../../sprites/trogdor.json when the editor is served over http
+const src = new URLSearchParams(location.search).get('src');
+if (src) fetch(src).then(r => r.text()).then(t => load(t, src.split('/').pop())).catch(err => status('Could not fetch ' + src));
+
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  const tools = { p: 'pencil', e: 'eraser', f: 'fill', i: 'picker', l: 'line' };
+  if (tools[k]) setTool(tools[k]);
+  if (k === 'm') $('mirror').click();
+  if (k === 'g') $('gridBtn').click();
+  if (k === '[' || k === ']') { zoom = Math.max(2, Math.min(40, zoom + (k === ']' ? 2 : -2))); $('zoom').value = zoom; draw(); }
+  if (k === ',' || k === '.') {
+    sprite.use((sprite.current + (k === '.' ? 1 : sprite.frames.length - 1)) % sprite.frames.length);
+    refreshFrames(); draw();
+  }
+  if (k === 'escape') { lineStart = null; draw(); }
+});
+refreshAll();
+</script>
+</body>
+</html>
