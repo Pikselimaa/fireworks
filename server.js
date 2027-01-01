@@ -96,7 +96,7 @@ const TYPES = {
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json',
 };
 const PUBLIC = new Set(['/index.html', '/godzilla.png']);   // never db.js/admin.js/data
-const PUBLIC_DIRS = ['/sounds/'];
+const PUBLIC_DIRS = ['/sounds/', '/sprites/'];
 
 function sendJson(res, status, body, extra) {
   res.writeHead(status, Object.assign({
